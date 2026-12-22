@@ -12,6 +12,7 @@ if(path.dirname(dist)!==path.resolve(root))throw Error('Invalid build directory'
 await rm(dist,{recursive:true,force:true});await mkdir(dist,{recursive:true});
 for(const file of files)await copyFile(path.join(root,file),path.join(dist,file));
 for(const asset of assets){const source=path.resolve(root,asset);if(!source.startsWith(root)||!(await stat(source)).isFile())throw Error('Missing asset: '+asset);await mkdir(path.dirname(path.join(dist,asset)),{recursive:true});await copyFile(source,path.join(dist,asset));}
+await cp(path.join(root,'nanoplagiarism'),path.join(dist,'nanoplagiarism'),{recursive:true});
 await cp(path.join(root,'Atlas'),path.join(dist,'Atlas'),{recursive:true});
 for(const route of JSON.parse(await readFile(path.join(root,'tools/atlas-routes.json'),'utf8'))){
   if(!/^\/[a-z0-9/-]+$/.test(route)||route.includes('..'))throw Error('Invalid Atlas route');
