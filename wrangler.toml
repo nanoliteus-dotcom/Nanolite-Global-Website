@@ -1,15 +1,5 @@
 name = "nanolite-global-website"
-main = "./worker.js"
 compatibility_date = "2026-10-06"
 
 [assets]
 directory = "./dist"
-binding = "ASSETS"
-
-[ai]
-binding = "AI"
-
-[[ratelimits]]
-name = "WRITER_LIMIT"
-namespace_id = "1001"
-simple = { limit = 30, period = 60 }
