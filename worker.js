@@ -16,7 +16,7 @@ export default {
     const prompt = body?.prompt;
     if (typeof prompt !== 'string' || !prompt || prompt.length > 60000) return json({error: 'The text is empty or too long.'}, 400);
     try {
-      const result = await env.AI.run(MODEL, {messages: [{role: 'system', content: SYSTEM}, {role: 'user', content: prompt}], max_tokens: 6000});
+      const result = await env.AI.run(MODEL, {messages: [{role: 'system', content: SYSTEM}, {role: 'user', content: prompt}], max_tokens: 6000, chat_template_kwargs: {enable_thinking: false}});
       const choice = result.choices?.[0];
       const text = choice?.message?.content ?? result.response;
       if (typeof text !== 'string' || !text.trim()) throw Error('empty answer');
