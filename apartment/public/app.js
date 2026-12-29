@@ -33,7 +33,7 @@ const JOBS = [
   ['Mopping', 'Living room, kitchen and hallway floors', 'droplets', 'alt', '00:00', '23:59', 30, true],
   ['Main bathroom', 'Toilet, sink, shower, mirror and floor', 'shower-head', 1, '00:00', '23:59', 45, true, { twice: true }],
   ['Groceries', 'Buy what is low before cooking. Already stocked? Photo that.', 'shopping-cart', [0,1,2,3,4,5,6], '00:00', '23:59', 45, true, { near: '12:00' }],
-  ['Cooking', 'Cook dinner for the apartment', 'cooking-pot', [0,1,2,3,4,5,6], '00:00', '23:59', 60, true, { near: '15:00' }],
+  ['Cooking', 'Cook dinner for the apartment', 'cooking-pot', [0,1,2,3,4,5,6], '00:00', '23:59', 60, true, { near: '15:00', cook: true }],
   ['Night dishes', 'No dishes left in the sink at bedtime', 'moon-star', [0,1,2,3,4,5,6], '20:00', '23:59', 20, true],
   ['Stove and oven', 'Degrease the stove and oven, inside and out', 'flame', 8, '00:00', '23:59', 40, true, { two: 1 }],
   ['Microwave', 'Wipe the inside, plate, door and buttons', 'microwave', 22, '00:00', '23:59', 20, true, { two: 1 }],
@@ -154,7 +154,7 @@ const twoOrder = (S, t, date, rnd) => (a, b) => { const k = id => { const L = jo
 // Nothing that has to be done is ever left without a name on it, as long as one person is in the apartment.
 function force(S, t, date, now, rnd) {
   const j = S.jobs.find(j => j.id === t.jobId), able = rank(S, j, date, now, rnd), any = S.members.filter(m => !m.gone && !isAway(m, date) && canDo(m, j)).map(m => m.id);
-  const pick = [able.filter(id => !member(S, id).light), any.filter(id => !member(S, id).light), any, S.members.filter(m => !m.gone && !isAway(m, date)).map(m => m.id)].find(L => L.length); if (!pick) return false;
+  const pick = [able.filter(id => !member(S, id).light), any.filter(id => !member(S, id).light), any].find(L => L.length); if (!pick) return false;
   t.who = [...pick].sort(twoOrder(S, t, date, rnd))[0]; if (jobsOn(S, t.who, date, t).length) t.double = true; return true;
 }
 function placeSecond(S, t, date, now, rnd, must, often = 1) {
@@ -241,7 +241,7 @@ function tick(S, now, rnd = Math.random) {
   }
   for (let i = 0; i < 7; i++) { const d = addDays(today, i); if (S.settings.outDays.includes(weekday(d)) && !S.outings.some(o => o.id === d)) S.outings.push({ id: d, going: {}, ideas: [] }); }
   S.outings = S.outings.filter(o => o.id > addDays(today, -60) && (o.id < today || planOf(o) || S.settings.outDays.includes(weekday(o.id))));
-  for (const t of S.tasks) if (t.st === 'todo' && now > t.due) t.st = t.who ? 'missed' : 'open';
+  for (const t of S.tasks) if (t.st === 'todo' && now > t.due) { t.st = t.who ? 'missed' : 'open'; if (t.who && !t.fineId && isCook(S, t) && member(S, t.who)?.ready) { addFine(S, t, null, null, t.due); S.fines.at(-1).auto = true; } }
   // A request closes when the job gets done or after 2 days. Someone leaving can complete the vote.
   for (const c of S.chances) if (c.st === 'open') { const t = S.tasks.find(t => t.id === c.taskId); if (!t || t.st === 'done' || now > c.at + 2 * DAY) { c.st = 'expired'; c.end = now; } else grantChance(S, c, now); }
   for (const h of S.handoffs) if (h.st === 'open' && S.tasks.find(t => t.id === h.taskId)?.st !== 'todo') h.st = 'expired';
@@ -277,7 +277,10 @@ function addFine(S, t, by, photo, now) {
 }
 // A reported mess: the fine is shared equally by everyone except the person who left it.
 // Another chance: one per job, for a job that is due today, missed or fined in the last 2 days.
-const canAsk = (S, t, me, now) => !!t && t.who === me && !t.chance && ['todo', 'missed'].includes(t.st) && now >= t.start && now < t.due + REPORT_WINDOW && !S.chances.some(c => c.taskId === t.id);
+// Dinner is different: no second chance, an automatic fine at the deadline, and from 8 PM whoever cooks instead gets the money.
+const isCook = (S, t) => S.jobs.find(j => j.id === t.jobId)?.cook === true, COOK_FROM = 1200;
+const canCook = (S, t, me, now) => !!t && isCook(S, t) && !!t.who && t.who !== me && ['todo', 'missed'].includes(t.st) && now >= at(t.date, COOK_FROM, S.settings.tz) && now < t.due + LATE_WINDOW;
+const canAsk = (S, t, me, now) => !!t && !isCook(S, t) && t.who === me && !t.chance && ['todo', 'missed'].includes(t.st) && now >= t.start && now < t.due + REPORT_WINDOW && !S.chances.some(c => c.taskId === t.id);
 // Three yeses are enough, even if someone says no. People with a lighter load are not asked.
 const YES = 3, yesNeed = (S, c, now) => Math.min(YES, voters(S, c, now).length);
 const voters = (S, c, now) => S.members.filter(m => !m.gone && m.ready !== false && !m.light && m.id !== c.by && (c.yes.includes(m.id) || !isAway(m, dateOf(now, S.settings.tz)))).map(m => m.id);
@@ -318,6 +321,12 @@ const ACTIONS = {
     need(a.photo, 'A photo is required');
     t.late = t.st === 'missed'; t.st = 'done'; t.photo = a.photo; t.doneAt = now;
     if (t.pay) { t.expId = uid(); S.exps.push({ id: t.expId, at: now, by: me.id, desc: 'Covered ' + t.name.toLowerCase(), cents: t.pay.cents, paidBy: me.id, split: { [t.pay.from]: t.pay.cents }, mode: 'full', sys: true }); }
+  },
+  cooked(S, me, a, now) { // someone else made dinner: the whole fine is theirs
+    const t = find(S.tasks, a.id); need(canCook(S, t, me.id, now), 'You can do this from 8 PM, if dinner is not cooked yet'); need(a.photo, 'A photo is required'); joined(person(S, t.who, true));
+    if (!t.fineId) addFine(S, t, me.id, a.photo, now); const f = find(S.fines, t.fineId); if (f.st === 'on') Object.assign(f, { shares: { [me.id]: f.cents }, by: me.id, photo: a.photo, cook: me.id }); delete f.auto;
+    for (const h of S.handoffs) if (h.taskId === t.id && h.st === 'open') h.st = 'no';
+    for (const k of ['fineId', 'pay', 'dispute', 'double']) delete t[k]; if (jobsOn(S, me.id, t.date, t).length) t.double = true; Object.assign(t, { who: me.id, st: 'done', photo: a.photo, doneAt: now, late: false });
   },
   report(S, me, a, now) {
     const t = find(S.tasks, a.id); need(canReport(t, me.id, now), 'This job cannot be reported'); joined(person(S, t.who, true)); need(a.photo, 'A photo is required');
@@ -470,7 +479,7 @@ const ACTIONS = {
   split(S, me, a, now, rnd) {
     admin(me); need(DATE.test(a.date), 'Pick a day'); const L = S.tasks.filter(t => t.date === a.date && t.st === 'todo' && now < t.due).sort((x, y) => effort(S, y) - effort(S, x)); need(L.length, 'No open jobs that day');
     const busy = {}; for (const t of S.tasks) if (t.date === a.date && t.who && !L.includes(t)) busy[t.who] = (busy[t.who] || 0) + effort(S, t);
-    for (const t of L) { const j = find(S.jobs, t.jobId), all = S.members.filter(m => !m.gone && !isAway(m, a.date)), can = all.filter(m => canDo(m, j)), home = can.filter(m => freeStretch(m, a.date, 0, mins(j.to)) >= t.mins), P = home.length ? home : can.length ? can : all; need(P.length, 'Everyone is away');
+    for (const t of L) { const j = find(S.jobs, t.jobId), all = S.members.filter(m => !m.gone && !isAway(m, a.date)), can = all.filter(m => canDo(m, j)), home = can.filter(m => freeStretch(m, a.date, 0, mins(j.to)) >= t.mins), P = home.length ? home : can; if (!P.length) continue;
       const to = P.map(m => [busy[m.id] || 0, rnd(), m.id]).sort((x, y) => x[0] - y[0] || x[1] - y[1])[0][2]; busy[to] = (busy[to] || 0) + effort(S, t); give(S, t, to); t.set = true; }
   },
   settings(S, me, a) { admin(me); need(isCents(a.fine), 'Enter a fine amount'); S.settings.name = text(a.name, 30, 'Enter a name'); S.settings.address = String(a.address || '').trim().slice(0, 100); S.settings.fine = a.fine; if (a.outDays) S.settings.outDays = days(a.outDays); if (a.bedtime) { need(TIME.test(a.bedtime), 'Check the bedtime'); S.settings.bedtime = a.bedtime; } },
@@ -548,7 +557,7 @@ function notices(S, id, now) {
     const from = nudgeAt(S.jobs.find(j => j.id === t.jobId) || { from: '09:00', to: '20:00', mins: 30 }), span = homeSpans(m, t.date).find(([a, b]) => b > from && at(t.date, Math.max(a, from), tz) < t.due), go = at(t.date, Math.max(span ? span[0] : 0, from), tz);
     if (go < t.due && open(go)) add(t.id + 's', go, `${t.name} today by ${by}`, t.detail || 'Finish it with a photo', 'today', t.icon);
     const hour = t.due - HOUR; if (hour > go + 30 * MIN && open(hour)) add(t.id + 'h', hour, `1 hour left: ${low}`, `Finish it with a photo by ${by}`, 'today', t.icon);
-    if (open(t.due)) add(t.id + 'd', t.due, `You missed ${low}`, `Do it now, or a roommate can report it for ${usd(S.settings.fine)}`, 'today', t.icon);
+    if (open(t.due) && !isCook(S, t)) add(t.id + 'd', t.due, `You missed ${low}`, `Do it now, or a roommate can report it for ${usd(S.settings.fine)}`, 'today', t.icon);
     if (t.dispute) add(t.id + 'q', t.dispute.at, `${t.name} was reported`, `${name(t.dispute.by)} says it is not done. The admin will decide.`, 'today', t.icon);
   }
   for (const h of S.handoffs) { const t = S.tasks.find(x => x.id === h.taskId); if (h.st !== 'open' || !t) continue; if (h.to === id && !h.accepted) add(h.id, h.at, `${name(h.from)} will pay you ${usd(h.cents)}`, `To do ${t.name.toLowerCase()} by ${clock(t.due)}`, 'today', t.icon); else if (m.admin && !h.approved) add(h.id + 'a', h.at, 'Approve a handoff', `${t.name}: ${name(h.from)} to ${name(h.to)}`, 'today', t.icon); }
@@ -556,7 +565,7 @@ function notices(S, id, now) {
     if (c.st === 'open' && c.by !== id && !c.yes.includes(id) && !c.nos?.includes(id) && voters(S, c, now).includes(id)) add(c.id, c.at, `${name(c.by)} asks for another chance`, `For ${low}. ${yesNeed(S, c, now)} yeses are enough.`, 'today', t.icon);
     if (c.by === id && c.st === 'yes') add(c.id + 'y', c.end, 'You got another chance', `Do ${low} by tomorrow at 11:59 PM. No fine.`, 'today', t.icon); if (c.by === id && c.st === 'no') add(c.id + 'n', c.end, 'Another chance was declined', `For ${low}`, 'today', t.icon); }
   if (m.admin) { for (const t of S.tasks) if (t.dispute) add(t.id + 'j', t.dispute.at, `Was ${t.name.toLowerCase()} done?`, `${name(t.dispute.by)} reported ${name(t.who)}`, 'today', t.icon); for (const x of S.messes) if (x.st === 'open') add(x.id, x.at, 'Mess reported', `${name(x.by)} says ${name(x.who)}: ${x.note}`, 'house', 'spill'); for (const x of S.fund) if (x.wait) add(x.id, x.at, `${name(x.who)} added ${usd(x.cents)} to the fund`, 'Confirm when you get it', 'money', 'pay'); }
-  for (const f of S.fines) if (f.st === 'on') { if (f.who === id) add(f.id, f.at, `You were fined ${usd(f.cents)}`, f.rent ? 'Rent was not paid by the 10th' : f.name, 'money', f.icon); else if (f.rent && f.shares[id]) add(f.id, f.at, `Late rent: ${name(f.who)}`, `Fined ${usd(f.cents)}, owed to you`, 'money', 'rent'); }
+  for (const f of S.fines) if (f.st === 'on') { if (f.who === id) add(f.id, f.at, `You were fined ${usd(f.cents)}`, f.rent ? 'Rent was not paid by the 10th' : f.cook ? `${name(f.cook)} cooked instead` : f.auto ? 'Dinner was not cooked' : f.name, 'money', f.icon); else if (f.rent && f.shares[id]) add(f.id, f.at, `Late rent: ${name(f.who)}`, `Fined ${usd(f.cents)}, owed to you`, 'money', 'rent'); }
   for (const e of S.exps) if (!e.del && e.by !== id && e.split[id] && e.paidBy !== id) add(e.id, e.made || e.at, `${name(e.paidBy)} added ${e.desc.toLowerCase()}`, `Your share is ${usd(e.split[id])}`, 'money', 'money');
   // Changes go only to the people in that expense, and a payment only ever concerns the two people in it.
   const verb = { edit: 'changed', del: 'deleted', back: 'restored' };
@@ -736,7 +745,7 @@ const judgeCard = t => `<div class="ask"><b>Did ${esc(who(t.who).name)} do ${esc
 function row(t) {
   const can = canReport(t, Store.me, now()), x = t.fineId && st().fines.find(x => x.id === t.fineId);
   const sub = !t.who ? 'Everyone is away' : `${esc(nm(t.who))}${t.dispute ? ', being checked' : t.st === 'done' ? `, ${t.late ? 'late' : 'done'} ${clock(t.doneAt)}` : t.st === 'missed' ? (x?.st === 'waived' ? ', fine waived' : x ? '' : ', missed') : `, by ${compact(t.due)}`}`;
-  return `<div class="row"><button data-do="task" data-id="${t.id}" aria-label="${esc(t.name)}">${t.st === 'done' ? `<img class="th" style="width:52px;height:52px" src="${esc(Store.photo(t.photo))}" alt="Photo of finished job">` : `<span class="ic big">${art(t.icon, 'still')}</span>`}</button><button class="g" data-do="task" data-id="${t.id}"><b class="cut">${esc(t.name)}</b><span class="dim sm cut">${sub}</span></button>${x?.st === 'on' ? `<b class="sm bad">${usd(x.cents)} fine</b>` : t.st === 'open' ? '<span class="sm dim">Not done</span>' : ''}${can ? `<button class="flag" data-do="report" data-id="${t.id}" aria-label="Report ${esc(t.name)} as not done">${ico('flag')}</button>` : ''}${t.who ? av(who(t.who)) : ''}</div>`;
+  return `<div class="row"><button data-do="task" data-id="${t.id}" aria-label="${esc(t.name)}">${t.st === 'done' ? `<img class="th" style="width:52px;height:52px" src="${esc(Store.photo(t.photo))}" alt="Photo of finished job">` : `<span class="ic big">${art(t.icon, 'still')}</span>`}</button><button class="g" data-do="task" data-id="${t.id}"><b class="cut">${esc(t.name)}</b><span class="dim sm cut">${sub}</span></button>${x?.st === 'on' ? `<b class="sm bad">${usd(x.cents)} fine</b>` : t.st === 'open' ? '<span class="sm dim">Not done</span>' : ''}${canCook(st(), t, Store.me, now()) ? `<button class="btn soft mini" data-do="cooked" data-id="${t.id}">I cooked</button>` : ''}${can ? `<button class="flag" data-do="report" data-id="${t.id}" aria-label="Report ${esc(t.name)} as not done">${ico('flag')}</button>` : ''}${t.who ? av(who(t.who)) : ''}</div>`;
 }
 
 // Admin: hand out one day's jobs by hand.
@@ -935,11 +944,12 @@ function ledger(id) {
 function taskSheet(t) {
   const x = st().fines.find(x => x.id === t.fineId), n = now(), b = [], can = canReport(t, Store.me, n);
   if (canFinish(t, Store.me, n)) b.push(`<button class="btn" data-do="finish" data-id="${t.id}">${ico('camera')}Photo and finish</button>`);
+  if (canCook(st(), t, Store.me, n)) b.push(`<button class="btn" data-do="cooked" data-id="${t.id}">${ico('camera')}I cooked, get ${usd(st().settings.fine)}</button>`);
   if (can) b.push(`<button class="btn red" data-do="report" data-id="${t.id}">${ico('flag')}Report not done</button>`);
   if (t.st === 'todo' && t.who === Store.me && !t.pay && !st().handoffs.some(h => h.taskId === t.id && h.st === 'open')) b.push(`<button class="btn soft" data-do="handoff" data-id="${t.id}">Hand off</button>`);
   if (t.st === 'todo' && t.who === Store.me && t.monthly) b.push(`<button class="btn soft" data-do="move" data-id="${t.id}">Move day</button>`);
   const pic = t.photo || x?.photo;
-  sheet(esc(t.name), `${pic ? `<img class="photo" src="${esc(Store.photo(pic))}" alt="${t.photo ? 'Finished job' : 'Proof it was not done'}">` : `<div style="width:150px;margin:0 auto">${art(t.icon)}</div>`}<div class="row">${t.who ? av(who(t.who)) : ''}<span class="g"><b>${t.who ? esc(nm(t.who)) : 'Everyone is away'}</b><span class="dim sm">${t.st === 'done' ? `Done ${clock(t.doneAt)}, due ${compact(t.due)}` : x ? `${usd(x.cents)} fine, reported by ${esc(nm(x.by))}` : `${day(t.date)}, ${compact(t.start)} to ${compact(t.due)}`}</span></span></div><p class="dim" style="margin-top:6px">${esc(t.detail)}</p>${t.st === 'todo' && t.who && t.who !== Store.me ? `<p class="dim sm" style="margin-top:8px">You can report it after ${compact(t.due)}, or once it is marked done.</p>` : t.dispute ? '<p class="sm" style="margin-top:8px">Reported. Waiting for the admin.</p>' : ''}${b.length ? `<div class="btns">${b.join('')}</div>` : ''}`);
+  sheet(esc(t.name), `${pic ? `<img class="photo" src="${esc(Store.photo(pic))}" alt="${t.photo ? 'Finished job' : 'Proof it was not done'}">` : `<div style="width:150px;margin:0 auto">${art(t.icon)}</div>`}<div class="row">${t.who ? av(who(t.who)) : ''}<span class="g"><b>${t.who ? esc(nm(t.who)) : 'Everyone is away'}</b><span class="dim sm">${t.st === 'done' ? `Done ${clock(t.doneAt)}, due ${compact(t.due)}` : x ? `${usd(x.cents)} fine${x.by ? `, reported by ${esc(nm(x.by))}` : ''}` : `${day(t.date)}, ${compact(t.start)} to ${compact(t.due)}`}</span></span></div><p class="dim" style="margin-top:6px">${esc(t.detail)}</p>${t.st === 'todo' && t.who && t.who !== Store.me ? `<p class="dim sm" style="margin-top:8px">You can report it after ${compact(t.due)}, or once it is marked done.</p>` : t.dispute ? '<p class="sm" style="margin-top:8px">Reported. Waiting for the admin.</p>' : ''}${b.length ? `<div class="btns">${b.join('')}</div>` : ''}`);
 }
 function moveSheet(t) {
   const last = addDays(t.orig || t.date, 7), days = []; for (let d = addDays(today(), 1); d <= last; d = addDays(d, 1)) if (d !== t.date) days.push(d);
@@ -1089,7 +1099,7 @@ function trialSheet() {
 const DO = {
   tab: id => { fresh = tab !== id; tab = id; render(); if (fresh) $('#main').scrollTop = 0; }, when: id => { when = id; render(); $('#main').lastElementChild.classList.add('enter'); }, kind: id => { kind = id; const x = $('[data-keep]').scrollLeft; render(); $('[data-keep]').scrollLeft = x; }, close, trial: trialSheet, none() {},
   task: id => taskSheet(task(id)), finish: id => { const t = task(id); getPhoto(true, async p => await run('finish', { id, photo: p }) && yay(t)); },
-  assign: d => assignSheet(d), report: id => report(task(id)), move: id => moveSheet(task(id)), handoff: id => handSheet(task(id)), cancelHandoff: id => run('cancelHandoff', { id }, 'Request cancelled'),
+  assign: d => assignSheet(d), cooked: id => { const t = task(id); getPhoto(true, async p => await run('cooked', { id, photo: p }, `${usd(st().settings.fine)} from ${who(t.who).name}`)); }, report: id => report(task(id)), move: id => moveSheet(task(id)), handoff: id => handSheet(task(id)), cancelHandoff: id => run('cancelHandoff', { id }, 'Request cancelled'),
   answer: (id, b) => run('answer', { id, yes: !!b.dataset.yes }, b.dataset.yes ? 'Accepted' : 'Declined'), approve: (id, b) => run('approve', { id, yes: !!b.dataset.yes }, b.dataset.yes ? 'Approved' : 'Declined'),
   judge: (id, b) => run('judge', { id, fine: !!b.dataset.yes }, b.dataset.yes ? 'Sent back as not done' : 'Marked as done'), mess: () => messSheet(), judgeMess: (id, b) => run('judgeMess', { id, yes: !!b.dataset.yes }, b.dataset.yes ? 'Fine approved' : 'Declined'),
   seeMess: id => { const x = st().messes.find(x => x.id === id); sheet(esc(x.note), `<img class="photo" src="${esc(Store.photo(x.photo))}" alt="The mess"><div class="row">${av(who(x.who))}<span class="g"><b>${esc(nm(x.who))}</b><span class="dim sm">Reported by ${x.by === Store.me ? 'you' : esc(nm(x.by))}, ${short(x.at)} at ${clock(x.at)}</span></span></div><p>${{ open: 'Waiting for the admin', fined: usd(st().settings.fine) + ' fine', no: 'Declined by the admin' }[x.st]}</p>`); },
@@ -1103,7 +1113,7 @@ const DO = {
   addExp: () => expSheet(), exp: id => showExp(st().exps.find(e => e.id === id)), settle: settleSheet,
   pay: id => { const p = st().pays.find(p => p.id === id); sheet('Payment', `<div style="width:110px;margin:0 auto">${art('pay')}</div><p class="fig num ${p.del ? 'struck' : ''}">${usd(p.cents)}</p><p class="dim">${esc(nm(p.from))} paid ${esc(p.to === Store.me ? 'you' : who(p.to).name)}, ${short(p.at)}. Only you two can see this.</p>${p.del ? '<div class="btns"><button class="btn" id="pb">Restore</button></div>' : `<label class="f">Amount<input class="in num" id="pa2" inputmode="decimal" value="${(p.cents / 100).toFixed(2)}"></label><div class="btns"><button class="btn red" id="pd">Delete</button><button class="btn" id="pe">Save amount</button></div>`}${changes(p, `${p.by === Store.me ? 'You' : esc(nm(p.by))} recorded it<span class="dim">${short(p.at)}</span>`)}`, r => {
     if ($('#pb', r)) $('#pb', r).onclick = () => run('backPay', { id }, 'Restored'); if ($('#pe', r)) $('#pe', r).onclick = () => cents($('#pa2', r).value) === p.cents ? close() : run('editPay', { id, cents: cents($('#pa2', r).value) }, 'Payment changed'); if ($('#pd', r)) $('#pd', r).onclick = () => sure('Delete this payment?', 'It stops counting, but stays in the history.', 'Delete', () => run('delPay', { id }, 'Deleted')); }); },
-  fine: id => { const x = st().fines.find(x => x.id === id), sh = Object.entries(x.shares || {}); sheet(`${usd(x.cents)} fine`, `${x.photo ? `<img class="photo" src="${esc(Store.photo(x.photo))}" alt="Proof photo">` : `<div style="width:130px;margin:0 auto">${art(x.icon)}</div>`}<p style="margin-top:14px">${esc(nm(x.who))}: ${esc(x.name.toLowerCase())}</p><p class="dim">${x.rent ? 'Rent was not paid by the 10th' : `Reported by ${x.by === Store.me ? 'you' : esc(nm(x.by))}, ${short(x.at)} at ${clock(x.at)}`}</p>${x.st === 'waived' ? `<p>${x.chance ? 'Cancelled. Your roommates gave another chance.' : 'This fine was waived.'}</p>` : `<h2>Who gets it</h2>${sh.map(([k, v]) => `<div class="row" style="min-height:52px">${av(who(k))}<span class="g">${esc(nm(k))}</span><span class="num">${usd(v)}</span></div>`).join('')}${me().admin ? '<div class="btns"><button class="btn soft" id="wv">Waive this fine</button></div>' : ''}`}`, r => { if ($('#wv', r)) $('#wv', r).onclick = () => run('waive', { id }, 'Fine waived'); }); },
+  fine: id => { const x = st().fines.find(x => x.id === id), sh = Object.entries(x.shares || {}); sheet(`${usd(x.cents)} fine`, `${x.photo ? `<img class="photo" src="${esc(Store.photo(x.photo))}" alt="Proof photo">` : `<div style="width:130px;margin:0 auto">${art(x.icon)}</div>`}<p style="margin-top:14px">${esc(nm(x.who))}: ${esc(x.name.toLowerCase())}</p><p class="dim">${x.rent ? 'Rent was not paid by the 10th' : x.cook ? `${esc(nm(x.cook))} cooked instead, ${short(x.at)}` : x.auto ? 'Dinner was not cooked by the deadline' : `Reported by ${x.by === Store.me ? 'you' : esc(nm(x.by))}, ${short(x.at)} at ${clock(x.at)}`}</p>${x.st === 'waived' ? `<p>${x.chance ? 'Cancelled. Your roommates gave another chance.' : 'This fine was waived.'}</p>` : `<h2>Who gets it</h2>${sh.map(([k, v]) => `<div class="row" style="min-height:52px">${av(who(k))}<span class="g">${esc(nm(k))}</span><span class="num">${usd(v)}</span></div>`).join('')}${me().admin ? '<div class="btns"><button class="btn soft" id="wv">Waive this fine</button></div>' : ''}`}`, r => { if ($('#wv', r)) $('#wv', r).onclick = () => run('waive', { id }, 'Fine waived'); }); },
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b && !b.disabled) DO[b.dataset.do](b.dataset.id, b); });
 if (!LIVE) {
