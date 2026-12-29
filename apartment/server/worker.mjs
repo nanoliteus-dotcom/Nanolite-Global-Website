@@ -209,7 +209,7 @@ export class Apartment extends DurableObject {
   }
   async push(member, msg) {
     let keys = this.kv('vapid'); if (!keys) return; keys = JSON.parse(keys);
-    await Promise.all(this.db.exec('SELECT endpoint, sub FROM subs WHERE member = ?', member).toArray().map(async r => { try { const s = await send(keys, JSON.parse(r.sub), msg, this.env.CONTACT || 'https://nanoliteglobal.com/apartment11061/'); if (s === 404 || s === 410) this.db.exec('DELETE FROM subs WHERE endpoint = ?', r.endpoint); else if (s >= 400) console.warn('push', new URL(r.endpoint).host, s); } catch (e) { console.warn('push', e.message); } }));
+    await Promise.all(this.db.exec('SELECT endpoint, sub FROM subs WHERE member = ?', member).toArray().map(async r => { try { const s = await send(keys, JSON.parse(r.sub), msg, this.env.CONTACT || 'https://www.nanoliteglobal.com/apartment11061/'); if (s === 404 || s === 410) this.db.exec('DELETE FROM subs WHERE endpoint = ?', r.endpoint); else if (s >= 400) console.warn('push', new URL(r.endpoint).host, s); } catch (e) { console.warn('push', e.message); } }));
   }
   tidy() { // once a day: old alerts, dead logins, and photos nothing points to any more
     const now = Date.now(); if (now - (this.kv('tidy') || 0) < DAY) return; this.kv('tidy', now);
