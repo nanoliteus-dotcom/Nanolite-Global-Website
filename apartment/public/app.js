@@ -1177,6 +1177,8 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent 
 
 const goTab = h => { const t = /go=(today|money|house)/.exec(h)?.[1]; if (t) { tab = t; fresh = true; } };
 async function boot() {
+  // One address only, so the sign-in and the home-screen app always match.
+  if (/^www\.|\.workers\.dev$/.test(location.hostname)) return location.replace('https://nanoliteglobal.com/apartment11061/' + location.hash);
   const h = new URLSearchParams(location.hash.slice(1)); goTab(location.hash); if (h.get('setup')) { setupCode = h.get('setup'); try { sessionStorage.setItem('dera-setup', setupCode); } catch {} } else try { setupCode = sessionStorage.getItem('dera-setup'); } catch {}
   if (location.hash) history.replaceState(null, '', location.pathname);
   if (canPush()) navigator.serviceWorker.register('/apartment11061/sw.js', { scope: '/apartment11061/' }).catch(e => console.warn(e));
