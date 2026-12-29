@@ -59,12 +59,17 @@ async function boot() {
   // One address only, so the sign-in and the home-screen app always match.
   if (/^nanoliteglobal\.com$|\.workers\.dev$/.test(location.hostname)) return location.replace('https://www.nanoliteglobal.com/apartment11061/' + location.hash);
   const h = new URLSearchParams(location.hash.slice(1)); goTab(location.hash); if (h.get('setup')) { setupCode = h.get('setup'); try { sessionStorage.setItem('dera-setup', setupCode); } catch {} } else try { setupCode = sessionStorage.getItem('dera-setup'); } catch {}
-  if (location.hash) history.replaceState(null, '', location.pathname);
+  if (location.hash || location.search) history.replaceState(null, '', location.pathname);
   if (canPush()) navigator.serviceWorker.register('/apartment11061/sw.js', { scope: '/apartment11061/' }).catch(e => console.warn(e));
   try { Store.take(h.get('id_token') ? await call('session', { id_token: h.get('id_token'), state: h.get('state') }) : await call('state')); if (h.get('error')) toast('Sign-in was cancelled'); }
   catch (e) { if (e.message.startsWith('No internet')) Store.st = 'offline'; else { toast(e.message); try { Store.take(await call('state')); } catch { Store.st = 'offline'; } } }
   pinged = now(); render(); if (Store.st === 'in') { await checkAlerts(); if (!dlg.open) render(); }
 }
+// Has a newer Dera been put online since this one was opened?
+let version = null; const verNow = async () => { const r = await fetch('/apartment11061/app.js', { method: 'HEAD', cache: 'no-store' }); return r.ok ? r.headers.get('etag') : null; };
+const newVersion = async () => { try { const v = await verNow(); if (!version) { version = v; return false; } return !!v && v !== version; } catch { return false; } };
+newVersion(); let lastLook = Date.now();
+document.addEventListener('visibilitychange', async () => { if (document.hidden || Date.now() - lastLook < 600000) return; lastLook = Date.now(); if (await newVersion() && !dlg.open && !document.hidden) location.replace(location.pathname + '?v=' + Date.now() + '#go=' + tab); });
 // Fresh data every 10 seconds while the app is on screen, and right away when it is opened again.
 let syncing = false, lastDraw = 0;
 async function sync() {
