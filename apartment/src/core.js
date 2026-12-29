@@ -360,7 +360,7 @@ const ACTIONS = {
   },
   voteChance(S, me, a, now) {
     const c = find(S.chances, a.id); need(c.st === 'open', 'Already decided'); need(voters(S, c, now).includes(me.id), 'You cannot vote on this'); need(!c.yes.includes(me.id), 'You already said yes');
-    if (a.yes) { c.nos = (c.nos || []).filter(x => x !== me.id); c.yes.push(me.id); return grantChance(S, c, now); }
+    if (a.yes) { c.nos = (c.nos || []).filter(x => x !== me.id); c.yes.push(me.id); (c.when ||= {})[me.id] = now; return grantChance(S, c, now); }
     need(!c.nos?.includes(me.id), 'You already said no'); (c.nos ||= []).push(me.id);
     if (voters(S, c, now).filter(id => !c.nos.includes(id)).length < yesNeed(S, c, now)) { c.st = 'no'; c.end = now; } // three yeses are out of reach
   },
@@ -563,6 +563,8 @@ function notices(S, id, now) {
   for (const h of S.handoffs) { const t = S.tasks.find(x => x.id === h.taskId); if (h.st !== 'open' || !t) continue; if (h.to === id && !h.accepted) add(h.id, h.at, `${name(h.from)} will pay you ${usd(h.cents)}`, `To do ${t.name.toLowerCase()} by ${clock(t.due)}`, 'today', t.icon); else if (m.admin && !h.approved) add(h.id + 'a', h.at, 'Approve a handoff', `${t.name}: ${name(h.from)} to ${name(h.to)}`, 'today', t.icon); }
   for (const c of S.chances) { const t = S.tasks.find(x => x.id === c.taskId); if (!t) continue; const low = t.name.toLowerCase();
     if (c.st === 'open' && c.by !== id && !c.yes.includes(id) && !c.nos?.includes(id) && voters(S, c, now).includes(id)) add(c.id, c.at, `${name(c.by)} asks for another chance`, `For ${low}. ${yesNeed(S, c, now)} yeses are enough.`, 'today', t.icon);
+    // Every yes is told to the person who asked and to everyone voting.
+    if (!m.light || c.by === id) c.yes.forEach((y, i) => { const last = c.st === 'yes' && i === c.yes.length - 1; if (y !== id && c.when?.[y] && !(last && c.by === id)) add(c.id + 'v' + y, c.when[y], last ? `${name(c.by)} got another chance` : `${name(y)} said yes`, last ? `${name(y)} gave the last yes, for ${low}` : `Another chance for ${c.by === id ? 'you' : name(c.by)}: ${i + 1} of ${Math.max(i + 1, yesNeed(S, c, now))} yeses`, 'today', t.icon); });
     if (c.by === id && c.st === 'yes') add(c.id + 'y', c.end, 'You got another chance', `Do ${low} by tomorrow at 11:59 PM. No fine.`, 'today', t.icon); if (c.by === id && c.st === 'no') add(c.id + 'n', c.end, 'Another chance was declined', `For ${low}`, 'today', t.icon); }
   if (m.admin) { for (const t of S.tasks) if (t.dispute) add(t.id + 'j', t.dispute.at, `Was ${t.name.toLowerCase()} done?`, `${name(t.dispute.by)} reported ${name(t.who)}`, 'today', t.icon); for (const x of S.messes) if (x.st === 'open') add(x.id, x.at, 'Mess reported', `${name(x.by)} says ${name(x.who)}: ${x.note}`, 'house', 'spill'); for (const x of S.fund) if (x.wait) add(x.id, x.at, `${name(x.who)} added ${usd(x.cents)} to the fund`, 'Confirm when you get it', 'money', 'pay'); }
   for (const f of S.fines) if (f.st === 'on') { if (f.who === id) add(f.id, f.at, `You were fined ${usd(f.cents)}`, f.rent ? 'Rent was not paid by the 10th' : f.cook ? `${name(f.cook)} cooked instead` : f.auto ? 'Dinner was not cooked' : f.name, 'money', f.icon); else if (f.rent && f.shares?.[id]) add(f.id, f.at, `Late rent: ${name(f.who)}`, `Fined ${usd(f.cents)}, owed to you`, 'money', 'rent'); }

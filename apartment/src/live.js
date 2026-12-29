@@ -31,7 +31,7 @@ function setupScreen() { // the admin's one-time link
 }
 
 /* people asking to come in: admin only */
-const guestCards = () => (Store.guests || []).map(g => `<div class="ask"><b>Let ${esc(who(g.member).name)} in?</b><p class="dim sm" style="overflow-wrap:anywhere">Google account: ${esc(g.name)}, ${esc(g.email)}</p><div class="btns"><button class="btn" data-do="guest" data-id="${esc(g.id)}" data-m="${esc(g.member)}" data-yes="1">Let in</button><button class="btn soft" data-do="guest" data-id="${esc(g.id)}">Decline</button></div></div>`).join('');
+const guestCards = one => [one].map(g => `<div class="ask"><b>Let ${esc(who(g.member).name)} in?</b><p class="dim sm" style="overflow-wrap:anywhere">Google account: ${esc(g.name)}, ${esc(g.email)}</p><div class="btns"><button class="btn" data-do="guest" data-id="${esc(g.id)}" data-m="${esc(g.member)}" data-yes="1">Let in</button><button class="btn soft" data-do="guest" data-id="${esc(g.id)}">Decline</button></div></div>`).join('');
 async function direct(path, body, ok) { try { Store.take(await call(path, body)); close(); render(); toast(ok); } catch (e) { toast(e.message); } }
 async function shareLink() { const url = location.origin + '/apartment11061/'; try { if (navigator.share) return await navigator.share({ title: 'Dera', url }); } catch (e) { if (e.name === 'AbortError') return; } try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { toast(url); } }
 
@@ -47,8 +47,8 @@ async function turnOn() {
   const p = await Notification.requestPermission(); if (p !== 'granted') return sheet('Alerts are blocked', '<p>Allow notifications for Dera in your phone’s settings, then come back here.</p>');
   try { await subscribe(); close(); render(); toast('Alerts are on'); } catch (e) { console.warn(e); toast('Alerts did not turn on. Try again.'); }
 }
-function alertCard(full) { // the nudge at the top of Today, and a line in your profile
-  if (alertsOn === null) return ''; if (full) return `<section class="card"><div class="hd2"><span class="ic">${ico('bell')}</span><span class="g"><h3>Alerts on this phone</h3><span class="dim sm">${alertsOn ? 'On, for your jobs, rent and money' : 'Off. You could miss a job.'}</span></span>${alertsOn ? `<span class="good">${ico('check')}</span>` : '<button class="btn mini" data-do="alerts">Turn on</button>'}</div></section>${installEvent ? `<button class="btn soft" style="width:100%;margin-top:10px" data-do="install">${ico('house')}Add to home screen</button>` : ''}<p class="dim sm" style="margin:16px 0 0;overflow-wrap:anywhere">Signed in as ${esc(Store.email)}</p><button class="btn mv2" data-do="signOut">Sign out</button>`;
+function alertCard(inBell) { // a nudge on Today and in Notifications, only while alerts are off
+  if (alertsOn === null) return ''; if (inBell && !alertsOn) return `<div class="ask" style="margin:0 0 10px"><div class="hd2"><span class="g"><b>Alerts are off on this phone</b><span class="dim sm">You could miss a job</span></span><button class="btn mini" data-do="alerts">Turn on</button></div></div>`; if (inBell) return '';
   if (alertsOn || +keep('later') > Date.now()) return '';
   return `<div class="ask"><b>Turn on alerts</b><p class="dim sm">Get your jobs and deadlines on this phone.</p><div class="btns"><button class="btn" data-do="alerts">Turn on</button><button class="btn soft fit" data-do="later">Later</button></div></div>`;
 }
