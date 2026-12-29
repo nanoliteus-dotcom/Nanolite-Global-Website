@@ -45,6 +45,7 @@ const RULES = ['Wash your dishes after eating', 'Clean up after yourself', 'Clea
 // Who lives there is passed in, never written in this file. seed: { name, start: 'YYYY-MM-DD', people: [{ name, room, admin, rent, light, noOut, noBuy, can: [job icons] }] }
 function newState(seed) {
   const jobs = JOBS.map(([name, detail, icon, days, from, to, m, on, more], i) => ({ ...more, id: 'j' + (i + 1), name, detail, icon, days: Array.isArray(days) ? days : [], monthly: +days > 0 ? days : 0, alt: days === 'alt' ? 1 : days === 'alt2' ? 2 : 0, from, to, mins: m, on }));
+  if (seed.deep) for (const j of jobs) if (j.monthly) { j.start = seed.deep; if (!j.twice) for (let d = seed.start || seed.deep; d < seed.deep; d = addDays(d, 1)) if (runsOn({ ...j, start: null }, d)) j.once = addDays(seed.deep, 3); }
   return {
     v: 7,
     settings: { name: seed.name, address: '', tz: 'America/New_York', fine: 2000, messTo: 'reporter', bedtime: '23:00', outDays: [6], ...(seed.start ? { start: seed.start } : {}) },
@@ -54,7 +55,8 @@ function newState(seed) {
 }
 const fineShares = (S, id, cents) => share(cents, Object.fromEntries((() => { const all = S.members.filter(m => !m.gone && m.id !== id), here = all.filter(m => !m.away); return (here.length ? here : all).map(m => [m.id, 1]); })()));
 const dayNo = d => Math.round(Date.parse(d + 'T00:00:00Z') / DAY);
-const runsOn = (j, date) => j.alt ? dayNo(date) % 2 === j.alt - 1 : j.monthly ? (+date.slice(8) === j.monthly || (j.twice && +date.slice(8) === j.monthly + 14)) && (j.two == null || +date.slice(5, 7) % 2 === j.two) : j.days.includes(weekday(date));
+// j.start: not before this day. j.once: one extra day, for a turn that fell before the start.
+const runsOn = (j, date) => j.start && date < j.start ? false : j.once === date ? true : j.alt ? dayNo(date) % 2 === j.alt - 1 : j.monthly ? (+date.slice(8) === j.monthly || (j.twice && +date.slice(8) === j.monthly + 14)) && (j.two == null || +date.slice(5, 7) % 2 === j.two) : j.days.includes(weekday(date));
 
 // The next date a job comes round.
 function nextRun(j, from) { for (let i = 0; i < 70; i++) { const d = addDays(from, i); if (runsOn(j, d)) return d; } return null; }
@@ -245,6 +247,8 @@ function tick(S, now, rnd = Math.random) {
   // A request closes when the job gets done or after 2 days. Someone leaving can complete the vote.
   for (const c of S.chances) if (c.st === 'open') { const t = S.tasks.find(t => t.id === c.taskId); if (!t || t.st === 'done' || now > c.at + 2 * DAY) { c.st = 'expired'; c.end = now; } else grantChance(S, c, now); }
   for (const h of S.handoffs) if (h.st === 'open' && S.tasks.find(t => t.id === h.taskId)?.st !== 'todo') h.st = 'expired';
+  // A job someone is not allowed to have any more goes to somebody else.
+  for (const t of S.tasks) if (t.st === 'todo' && t.who && t.date >= today && !t.set && !t.pay) { const m = member(S, t.who), j = S.jobs.find(j => j.id === t.jobId); if (m && j && !canDo(m, j)) { t.who = null; delete t.double; } }
   fill(S, today, now, rnd); fill(S, addDays(today, 1), now, rnd);
   const old = addDays(today, -60); S.tasks = S.tasks.filter(t => t.date >= old || S.jobs.some(j => j.id === t.jobId && j.monthly));
 }
@@ -709,7 +713,7 @@ function countUp() {
 function vToday() {
   const T = today(), saveable = t => t.fineId && now() < t.due + 2 * DAY && (canAsk(st(), t, Store.me, now()) || myChance(t)?.st === 'open'), mine = st().tasks.filter(t => t.who === Store.me && ((t.date === T && t.st === 'todo') || canFinish(t, Store.me, now()) || saveable(t))).sort((a, b) => a.due - b.due);
   const nextUp = st().tasks.filter(t => t.who === Store.me && t.date > T).sort((a, b) => a.due - b.due)[0], didToday = st().tasks.some(t => t.who === Store.me && t.date === T && t.st === 'done');
-  const free = `<div class="free"><p>${me().away ? 'You are marked away' : didToday ? 'All done for today' : 'No job for you today'}</p><p class="dim">${nextUp ? `${nextUp.date === addDays(T, 1) ? 'Tomorrow' : short(nextUp.due)}: ${esc(nextUp.name)}, by ${compact(nextUp.due)}` : st().settings.start > addDays(T, 1) ? `Jobs start ${day(st().settings.start)}` : 'Nothing tomorrow yet'}</p></div>`;
+  const free = `<div class="free"><p>${me().away ? 'You are marked away' : didToday ? 'All done for today' : 'No work today'}</p><p class="dim">${nextUp ? `${nextUp.date === addDays(T, 1) ? 'Tomorrow' : short(nextUp.due)}: ${esc(nextUp.name)}, by ${compact(nextUp.due)}` : st().settings.start > addDays(T, 1) ? `Jobs start ${day(st().settings.start)}` : 'No work tomorrow'}</p></div>`;
   const list = when === 'past' ? st().tasks.filter(t => t.date < T).sort((a, b) => b.due - a.due).slice(0, 60) : st().tasks.filter(t => t.date === (when === 'today' ? T : addDays(T, 1))).sort((a, b) => a.due - b.due);
   let last = '';
   return `<h1>${day(T)}</h1>${LIVE ? guestCards() : ''}${mine.map(turn).join('') || free}${LIVE ? alertCard() : ''}${rentWarn()}${chanceCards()}${asks().map(ask).join('')}${disputes().map(judgeCard).join('')}${isNight(st(), now()) ? `<div class="ask night">${art('moon-star')}<div><b>Past bedtime</b><p class="sm">Your mess now is yours to clean.</p></div></div>` : ''}

@@ -43,6 +43,7 @@ const RULES = ['Wash your dishes after eating', 'Clean up after yourself', 'Clea
 // Who lives there is passed in, never written in this file. seed: { name, start: 'YYYY-MM-DD', people: [{ name, room, admin, rent, light, noOut, noBuy, can: [job icons] }] }
 function newState(seed) {
   const jobs = JOBS.map(([name, detail, icon, days, from, to, m, on, more], i) => ({ ...more, id: 'j' + (i + 1), name, detail, icon, days: Array.isArray(days) ? days : [], monthly: +days > 0 ? days : 0, alt: days === 'alt' ? 1 : days === 'alt2' ? 2 : 0, from, to, mins: m, on }));
+  if (seed.deep) for (const j of jobs) if (j.monthly) { j.start = seed.deep; if (!j.twice) for (let d = seed.start || seed.deep; d < seed.deep; d = addDays(d, 1)) if (runsOn({ ...j, start: null }, d)) j.once = addDays(seed.deep, 3); }
   return {
     v: 7,
     settings: { name: seed.name, address: '', tz: 'America/New_York', fine: 2000, messTo: 'reporter', bedtime: '23:00', outDays: [6], ...(seed.start ? { start: seed.start } : {}) },
@@ -52,7 +53,8 @@ function newState(seed) {
 }
 const fineShares = (S, id, cents) => share(cents, Object.fromEntries((() => { const all = S.members.filter(m => !m.gone && m.id !== id), here = all.filter(m => !m.away); return (here.length ? here : all).map(m => [m.id, 1]); })()));
 const dayNo = d => Math.round(Date.parse(d + 'T00:00:00Z') / DAY);
-const runsOn = (j, date) => j.alt ? dayNo(date) % 2 === j.alt - 1 : j.monthly ? (+date.slice(8) === j.monthly || (j.twice && +date.slice(8) === j.monthly + 14)) && (j.two == null || +date.slice(5, 7) % 2 === j.two) : j.days.includes(weekday(date));
+// j.start: not before this day. j.once: one extra day, for a turn that fell before the start.
+const runsOn = (j, date) => j.start && date < j.start ? false : j.once === date ? true : j.alt ? dayNo(date) % 2 === j.alt - 1 : j.monthly ? (+date.slice(8) === j.monthly || (j.twice && +date.slice(8) === j.monthly + 14)) && (j.two == null || +date.slice(5, 7) % 2 === j.two) : j.days.includes(weekday(date));
 
 // The next date a job comes round.
 function nextRun(j, from) { for (let i = 0; i < 70; i++) { const d = addDays(from, i); if (runsOn(j, d)) return d; } return null; }
@@ -243,6 +245,8 @@ function tick(S, now, rnd = Math.random) {
   // A request closes when the job gets done or after 2 days. Someone leaving can complete the vote.
   for (const c of S.chances) if (c.st === 'open') { const t = S.tasks.find(t => t.id === c.taskId); if (!t || t.st === 'done' || now > c.at + 2 * DAY) { c.st = 'expired'; c.end = now; } else grantChance(S, c, now); }
   for (const h of S.handoffs) if (h.st === 'open' && S.tasks.find(t => t.id === h.taskId)?.st !== 'todo') h.st = 'expired';
+  // A job someone is not allowed to have any more goes to somebody else.
+  for (const t of S.tasks) if (t.st === 'todo' && t.who && t.date >= today && !t.set && !t.pay) { const m = member(S, t.who), j = S.jobs.find(j => j.id === t.jobId); if (m && j && !canDo(m, j)) { t.who = null; delete t.double; } }
   fill(S, today, now, rnd); fill(S, addDays(today, 1), now, rnd);
   const old = addDays(today, -60); S.tasks = S.tasks.filter(t => t.date >= old || S.jobs.some(j => j.id === t.jobId && j.monthly));
 }
