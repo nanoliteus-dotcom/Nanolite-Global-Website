@@ -104,9 +104,9 @@ const job = (S, t) => S.jobs.find(j => j.id === t.jobId);
 function rank(S, job, date, now, rnd) { // everyone who could do this job, best choice first
   const from = addDays(date, -SPAN);
   return eligible(S, job, date, now).map(m => {
-    let score = (m.light ? -400 : loadOf(S, m, date)) + rnd() * 25; // light people take their one job first, then are done for the week
+    let score = (!m.light ? loadOf(S, m, date) : lately(S, m.id, date) ? 900 : -400) + rnd() * 25; // light people take about one job a week, the rest is shared by everyone else
     // Days off are staggered, and people who can only do a few jobs or days get theirs before the others are used up.
-    score += lately(S, m.id, date) * 15; if (m.can) score -= 60 * (S.jobs.length - m.can.length) / S.jobs.length * 2; if (m.free) score -= (7 - Object.keys(m.free).length) * 20;
+    score += lately(S, m.id, date) * 15; if (m.can && !m.light) score -= 60 * (S.jobs.length - m.can.length) / S.jobs.length * 2; if (m.free) score -= (7 - Object.keys(m.free).length) * 20;
     for (const t of S.tasks) if (t.who === m.id && t.jobId === job.id && t.date <= date) {
       // Once-a-month jobs go round the whole apartment before anyone gets a second turn.
       if (job.monthly) score += 1000; else if (t.date > from) score += t.date === addDays(date, -1) ? 40 : 10;
@@ -136,7 +136,7 @@ function restDay(S, id, date) {
 }
 // Fill one job. If everyone suited to a job is taken, someone swaps to another job that day to make it fit.
 function place(S, t, date, now, rnd, swap, seen = new Set(), lightOnly = false) {
-  const job = S.jobs.find(j => j.id === t.jobId), list = rank(S, job, date, now, rnd).filter(id => !restDay(S, id, date) && lately(S, id, date) < maxWeek(member(S, id)) && (!lightOnly || member(S, id).light));
+  const job = S.jobs.find(j => j.id === t.jobId), list = rank(S, job, date, now, rnd).filter(id => !restDay(S, id, date) && lately(S, id, date) < maxWeek(member(S, id)) && (!lightOnly || (member(S, id).light && !lately(S, id, date))));
   const main = id => jobsOn(S, id, date, t).filter(x => !x.double), fits = id => { const L = main(id); return L.length < perDay(member(S, id)) && (!L.length || L.reduce((n, x) => n + effort(S, x), effort(S, t)) <= MAX_DAY); };
   const free = list.find(id => fits(id) && !seen.has(id)); if (free) { t.who = free; return true; }
   if (swap) for (const id of list) {
