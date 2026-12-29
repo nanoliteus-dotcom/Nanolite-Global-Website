@@ -48,7 +48,7 @@ function newState(seed) {
   return {
     v: 7,
     settings: { name: seed.name, address: '', tz: 'America/New_York', fine: 2000, messTo: 'reporter', bedtime: '23:00', outDays: [6], ...(seed.start ? { start: seed.start } : {}) },
-    members: seed.people.map((p, i) => ({ id: 'm' + (i + 1), name: p.name, room: p.room, admin: !!p.admin, color: i, free: null, away: null, ready: false, rent: p.rent || 0, ...(p.light ? { light: true } : {}), ...(p.noOut ? { noOut: true } : {}), ...(p.noBuy ? { noBuy: true } : {}), ...(p.can ? { can: jobs.filter(j => p.can.includes(j.icon)).map(j => j.id) } : {}) })),
+    members: seed.people.map((p, i) => ({ id: 'm' + (i + 1), name: p.name, room: p.room, admin: !!p.admin, color: i, free: null, away: p.away ? { until: p.away } : null, ready: false, rent: p.rent || 0, ...(p.light ? { light: true } : {}), ...(p.noOut ? { noOut: true } : {}), ...(p.noBuy ? { noBuy: true } : {}), ...(p.can ? { can: jobs.filter(j => p.can.includes(j.icon)).map(j => j.id) } : {}) })),
     jobs, tasks: [], handoffs: [], fines: [], messes: [], chances: [], rents: [], rentPays: [], outings: [], fund: [], exps: [], pays: [],
   };
 }
