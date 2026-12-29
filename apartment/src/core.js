@@ -239,7 +239,7 @@ function tick(S, now, rnd = Math.random) {
   }
   for (let i = 0; i < 7; i++) { const d = addDays(today, i); if (S.settings.outDays.includes(weekday(d)) && !S.outings.some(o => o.id === d)) S.outings.push({ id: d, going: {}, ideas: [] }); }
   S.outings = S.outings.filter(o => o.id > addDays(today, -60) && (o.id < today || planOf(o) || S.settings.outDays.includes(weekday(o.id))));
-  for (const t of S.tasks) if (t.st === 'todo' && now > t.due) { t.st = t.who ? 'missed' : 'open'; if (t.who && !t.fineId && isCook(S, t) && member(S, t.who)?.ready) { addFine(S, t, null, null, t.due); S.fines.at(-1).auto = true; } }
+  for (const t of S.tasks) if (t.st === 'todo' && now > t.due) { t.st = t.who ? 'missed' : 'open'; if (t.who && !t.fineId && isCook(S, t) && (member(S, t.who)?.ready || member(S, t.who)?.joined)) { addFine(S, t, null, null, t.due); S.fines.at(-1).auto = true; } }
   // A request closes when the job gets done or after 2 days. Someone leaving can complete the vote.
   for (const c of S.chances) if (c.st === 'open') { const t = S.tasks.find(t => t.id === c.taskId); if (!t || t.st === 'done' || now > c.at + 2 * DAY) { c.st = 'expired'; c.end = now; } else grantChance(S, c, now); }
   for (const h of S.handoffs) if (h.st === 'open' && S.tasks.find(t => t.id === h.taskId)?.st !== 'todo') h.st = 'expired';
@@ -490,7 +490,7 @@ function give(S, t, id) {
 }
 function find(list, id) { const x = list.find(y => y.id === id); need(x, 'Not found'); return x; }
 function person(S, id, pastToo) { const m = find(S.members, id); need(pastToo || !m.gone, 'That person has left'); return m; }
-function joined(m) { need(m.ready, `${m.name} has not joined the app yet`); }
+function joined(m) { need(m.ready || m.joined, `${m.name} has not joined the app yet`); }
 function admin(me) { need(me.admin, 'Only the admin can do that'); }
 function openHandoff(S, id) { const h = find(S.handoffs, id); need(h.st === 'open', 'This request is closed'); return h; }
 // A changed job is drawn again for tomorrow. Switching it off also clears it from today.

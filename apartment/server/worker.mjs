@@ -21,7 +21,7 @@ export class Apartment extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env); this.db = ctx.storage.sql;
     for (const t of ['kv(k TEXT PRIMARY KEY, v TEXT)', 'state(k TEXT, i INTEGER, v TEXT, PRIMARY KEY(k, i))', 'photos(id TEXT PRIMARY KEY, by TEXT, at INTEGER, data BLOB)', 'sessions(h TEXT PRIMARY KEY, sub TEXT, exp INTEGER, info TEXT)',
-      'accounts(sub TEXT PRIMARY KEY, member TEXT UNIQUE, email TEXT)', 'guests(sub TEXT PRIMARY KEY, email TEXT, name TEXT, picture TEXT, member TEXT, free TEXT, at INTEGER, asks INTEGER, noes INTEGER)', 'subs(endpoint TEXT PRIMARY KEY, member TEXT, sub TEXT, sess TEXT)', 'sent(member TEXT, id TEXT, at INTEGER, PRIMARY KEY(member, id))']) this.db.exec('CREATE TABLE IF NOT EXISTS ' + t);
+      'accounts(sub TEXT PRIMARY KEY, member TEXT UNIQUE, email TEXT)', 'guests(sub TEXT PRIMARY KEY, email TEXT, name TEXT, picture TEXT, member TEXT, free TEXT, at INTEGER, asks INTEGER, noes INTEGER)', 'past(sub TEXT, member TEXT, PRIMARY KEY(sub, member))', 'subs(endpoint TEXT PRIMARY KEY, member TEXT, sub TEXT, sess TEXT)', 'sent(member TEXT, id TEXT, at INTEGER, PRIMARY KEY(member, id))']) this.db.exec('CREATE TABLE IF NOT EXISTS ' + t);
     const parts = {}; for (const r of this.db.exec('SELECT k, v FROM state ORDER BY k, i')) parts[r.k] = (parts[r.k] || '') + r.v;
     this.saved = parts; this.S = parts.members ? Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, JSON.parse(v)])) : null;
     this.rev = +(this.kv('rev') || 0);
@@ -77,11 +77,11 @@ export class Apartment extends DurableObject {
       if (path === 'session') {
         const [state, nonce, code] = (cookies.dera_in || '').split('.'); if (!state || state !== a.state) throw new Stop(400, 'That sign-in took too long. Try again.');
         const who = await checkToken(a.id_token, { gid: this.kv('gid'), nonce, certs: local ? this.env.GOOGLE_CERTS : undefined }), token = rand(), h = await hash(token);
-        const boss = !this.kv('open') && ((!!code && await this.isSetup(code)) || await hash('admin:' + who.email.toLowerCase()) === this.env.ADMIN_HASH);
+        const boss = ((!!code && await this.isSetup(code)) || await hash('admin:' + who.email.toLowerCase()) === this.env.ADMIN_HASH);
         this.db.exec('DELETE FROM sessions WHERE exp < ?', Date.now()); this.db.exec('INSERT INTO sessions VALUES (?, ?, ?, ?)', h, who.sub, Date.now() + SESSION, JSON.stringify({ email: who.email, name: who.name, picture: who.picture, boss }));
         return out(this.payload(await this.session(token)), 200, [cookie('dera', token, SESSION / 1000), cookie('dera_in', '', 0)]);
       }
-      if (path === 'logout') { if (me.h) { this.db.exec('DELETE FROM subs WHERE sess = ?', me.h); this.db.exec('DELETE FROM sessions WHERE h = ?', me.h); } return out({ st: 'out' }, 200, [cookie('dera', '', 0)]); }
+      if (path === 'logout') { if (me.h) { this.db.exec('DELETE FROM subs WHERE sess = ?', me.h); this.db.exec('DELETE FROM sessions WHERE h = ?', me.h); if (me.member && !this.one('SELECT 1 FROM sessions WHERE sub = ? AND exp > ?', me.sub, Date.now())) this.release(me.sub, me.member); } return out(this.payload({}), 200, [cookie('dera', '', 0)]); }
       if (!me.sub) throw new Stop(401, 'Sign in first');
       if (path === 'claim') { await this.claim(me, a); return out(this.payload(await this.session(cookies.dera))); }
       if (path === 'cancel') { if (!me.member) { this.db.exec('UPDATE guests SET member = NULL WHERE sub = ?', me.sub); if (this.S) this.bump(); } return out(this.payload(me, true)); }
@@ -105,7 +105,7 @@ export class Apartment extends DurableObject {
       }
       if (path === 'unlink') { // frees a person so the right Google account can pick them
         const m = this.S.members.find(m => m.id === a.member); if (!m || m.id === me.member) throw new Stop(400, 'You cannot do that');
-        const S = structuredClone(this.S); S.members.find(x => x.id === m.id).ready = false; this.drop(m.id); this.store(S); return out(this.payload(me));
+        const S = structuredClone(this.S); Object.assign(S.members.find(x => x.id === m.id), { ready: false, joined: true }); this.drop(m.id); this.db.exec('DELETE FROM past WHERE member = ?', m.id); this.store(S); this.bump(); return out(this.payload(me));
       }
       throw new Stop(404, 'Not found');
     } catch (e) {
@@ -120,6 +120,11 @@ export class Apartment extends DurableObject {
     const member = this.one('SELECT member FROM accounts WHERE sub = ?', s.sub)?.member, m = member && this.S?.members.find(m => m.id === member);
     return { h, sub: s.sub, info: JSON.parse(s.info), member: m && !m.gone ? m.id : null, gone: !!m?.gone };
   }
+  // Signed out on every device: the name is free again. Jobs, money and days stay with the name.
+  release(sub, id) {
+    this.db.exec('INSERT OR IGNORE INTO past VALUES (?, ?)', sub, id); this.db.exec('DELETE FROM accounts WHERE sub = ?', sub); this.db.exec('DELETE FROM subs WHERE member = ?', id);
+    const S = structuredClone(this.S); Object.assign(S.members.find(m => m.id === id), { ready: false, joined: true }); this.store(S); this.bump();
+  }
   drop(id) { this.db.exec('DELETE FROM sessions WHERE sub IN (SELECT sub FROM accounts WHERE member = ?)', id); this.db.exec('DELETE FROM accounts WHERE member = ?', id); this.db.exec('DELETE FROM subs WHERE member = ?', id); }
   bump() { this.rev++; this.kv('rev', this.rev); }
   isSetup = async code => await hash(code) === this.env.SETUP_HASH;
@@ -132,13 +137,15 @@ export class Apartment extends DurableObject {
   async claim(me, a) {
     if (me.member || me.gone) throw new Stop(400, 'You already picked who you are'); const boss = this.canBoss(me); if (!boss && !this.kv('open')) throw new Stop(403, 'The admin is still setting up the apartment');
     const m = this.free(a.id, me.sub, boss); act(this.S, m.id, 'welcome', { free: a.free }, Date.now()); // checks the days, changes nothing yet
-    if (boss) return this.moveIn({ sub: me.sub, email: me.info.email, picture: me.info.picture }, m.id, a.free, true);
+    // Someone who was this person before, with the same Google account, does not have to ask again.
+    if (boss || this.one('SELECT 1 FROM past WHERE sub = ? AND member = ?', me.sub, m.id)) return this.moveIn({ sub: me.sub, email: me.info.email, picture: me.info.picture }, m.id, a.free, boss);
     const g = this.one('SELECT * FROM guests WHERE sub = ?', me.sub); if (g && (g.noes >= 3 || g.asks >= 12)) throw new Stop(429, 'You asked too many times. Talk to the admin.');
     if (!g?.member && this.one('SELECT count(*) n FROM guests WHERE member IS NOT NULL').n >= 25) throw new Stop(429, 'Too many people are waiting. Talk to the admin.');
     this.db.exec('INSERT OR REPLACE INTO guests VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', me.sub, me.info.email, me.info.name, me.info.picture, m.id, JSON.stringify(a.free ?? null), Date.now(), (g?.asks || 0) + 1, g?.noes || 0); this.bump();
     const admin = this.S.members.find(m => m.admin && !m.gone); this.ctx.waitUntil(this.push(admin.id, { title: `Let ${m.name} in?`, body: `Signed in as ${me.info.email}`, go: 'today', tag: 'guest' }));
   }
-  canBoss(me) { return !!me.info.boss && !this.kv('open'); }
+  // The admin's place can only be taken by the owner's Google account or the setup link, and only while it is empty.
+  canBoss(me) { return !!me.info.boss && !this.S?.members.find(m => m.admin && !m.gone)?.ready; }
   free(id, sub, boss) {
     const m = this.S.members.find(m => m.id === id && !m.gone); if (!m || !!boss !== !!m.admin) throw new Stop(400, 'You cannot pick this person');
     if (m.ready || this.one('SELECT 1 FROM accounts WHERE member = ? OR sub = ?', m.id, sub)) throw new Stop(400, 'Someone already picked this person'); return m;
@@ -146,7 +153,7 @@ export class Apartment extends DurableObject {
   // From here a person belongs to one Google account, for good.
   async moveIn(g, id, free, boss) {
     const pic = await this.googlePic(g.picture); // nothing below waits, so two people can never get the same name
-    if (boss && this.kv('open')) throw new Stop(400, 'This setup link was already used'); const m = this.free(id, g.sub, boss), now = Date.now(), S = act(this.S, m.id, 'welcome', { free }, now), x = S.members.find(x => x.id === m.id); x.seen = now;
+    const m = this.free(id, g.sub, boss), now = Date.now(), S = act(this.S, m.id, 'welcome', { free }, now), x = S.members.find(x => x.id === m.id); x.seen = now;
     if (pic && !x.pic) x.pic = this.keep(pic, m.id);
     this.db.exec('INSERT INTO accounts VALUES (?, ?, ?)', g.sub, m.id, g.email); this.db.exec('DELETE FROM guests WHERE sub = ?', g.sub); this.db.exec('UPDATE guests SET member = NULL WHERE member = ?', m.id);
     if (boss) { this.kv('open', 1); this.ctx.waitUntil(this.ctx.storage.setAlarm(now + 1000)); }

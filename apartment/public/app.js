@@ -241,7 +241,7 @@ function tick(S, now, rnd = Math.random) {
   }
   for (let i = 0; i < 7; i++) { const d = addDays(today, i); if (S.settings.outDays.includes(weekday(d)) && !S.outings.some(o => o.id === d)) S.outings.push({ id: d, going: {}, ideas: [] }); }
   S.outings = S.outings.filter(o => o.id > addDays(today, -60) && (o.id < today || planOf(o) || S.settings.outDays.includes(weekday(o.id))));
-  for (const t of S.tasks) if (t.st === 'todo' && now > t.due) { t.st = t.who ? 'missed' : 'open'; if (t.who && !t.fineId && isCook(S, t) && member(S, t.who)?.ready) { addFine(S, t, null, null, t.due); S.fines.at(-1).auto = true; } }
+  for (const t of S.tasks) if (t.st === 'todo' && now > t.due) { t.st = t.who ? 'missed' : 'open'; if (t.who && !t.fineId && isCook(S, t) && (member(S, t.who)?.ready || member(S, t.who)?.joined)) { addFine(S, t, null, null, t.due); S.fines.at(-1).auto = true; } }
   // A request closes when the job gets done or after 2 days. Someone leaving can complete the vote.
   for (const c of S.chances) if (c.st === 'open') { const t = S.tasks.find(t => t.id === c.taskId); if (!t || t.st === 'done' || now > c.at + 2 * DAY) { c.st = 'expired'; c.end = now; } else grantChance(S, c, now); }
   for (const h of S.handoffs) if (h.st === 'open' && S.tasks.find(t => t.id === h.taskId)?.st !== 'todo') h.st = 'expired';
@@ -492,7 +492,7 @@ function give(S, t, id) {
 }
 function find(list, id) { const x = list.find(y => y.id === id); need(x, 'Not found'); return x; }
 function person(S, id, pastToo) { const m = find(S.members, id); need(pastToo || !m.gone, 'That person has left'); return m; }
-function joined(m) { need(m.ready, `${m.name} has not joined the app yet`); }
+function joined(m) { need(m.ready || m.joined, `${m.name} has not joined the app yet`); }
 function admin(me) { need(me.admin, 'Only the admin can do that'); }
 function openHandoff(S, id) { const h = find(S.handoffs, id); need(h.st === 'open', 'This request is closed'); return h; }
 // A changed job is drawn again for tomorrow. Switching it off also clears it from today.
@@ -843,7 +843,7 @@ function vHouse() {
   <h2>Work done, last 2 weeks</h2><div>${score.map(([m, n]) => `<div class="score">${av(m)}<span><b class="cut" style="display:block">${esc(m.name)}</b>${m.light ? '<span class="dim" style="font-size:13px">Light load</span>' : ''}</span><span class="pb"><i style="width:${n / top * 100}%"></i></span><span class="num sm" style="text-align:end">${often(n)}</span></div>`).join('')}</div>
   <h2>Jobs</h2>${adm ? `<p class="sm dim">One job a day and a day off every week. Fewer days means more jobs on those days, never more than 3.</p>` : ''}
   <div class="jgs">${groups.filter(g => g[1].length).map(([n, L]) => { const o = openG.has(n); return `<div class="jg"><button class="jh" data-do="openG" data-id="${n}" aria-expanded="${o}"><b class="g">${n}</b><span class="mini">${o ? '' : L.filter(j => j.on).map(j => art(j.icon)).join('')}</span>${ico('chevron-down')}</button>${o ? (n === 'Every day' ? [...L].sort((a, b) => a.to < b.to ? -1 : 1) : L).map(jobRow).join('') : ''}</div>`; }).join('')}</div>
-  ${adm ? `<div class="btns"><button class="btn soft" data-do="job">${ico('plus')}Add job</button><button class="btn soft" data-do="shuffle">Reshuffle</button></div><button class="btn soft" style="width:100%;margin-top:8px" data-do="settings">Settings</button>` : ''}
+  ${adm ? `<div class="btns"><button class="btn soft" data-do="job">${ico('plus')}Add job</button><button class="btn soft" data-do="shuffle">Reshuffle</button></div><button class="btn soft" style="width:100%;margin-top:8px" data-do="settings">Settings</button>` : `<button class="btn soft" style="width:100%;margin-top:12px" data-do="person" data-id="${Store.me}">Settings</button>`}
   <h2>Apartment rules${adm ? '<button class="btn soft mini" data-do="rules">Edit</button>' : ''}</h2><div class="rules">${(S.settings.rules || RULES).map(x => `<p>${ico('check')}<span>${esc(x)}</span></p>`).join('')}</div><p class="dim sm" style="margin-top:10px">Break one and anyone can report it with a photo. The ${usd(S.settings.fine)} fine is split equally between everyone else.</p>`;
 }
 const ord = n => n + (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th');
@@ -869,11 +869,11 @@ function welcome() {
   hi ||= { step: 0, id: null };
   const L = here(), m = who(hi.id), pick = hi.step === 0;
   $('#app').innerHTML = `${LIVE ? '' : '<button id="trial" data-do="trial"><span class="cut">Trial: first login</span><b>Change</b></button>'}<div id="hi"><div class="dots">${[0, 1].map(i => `<i class="${i <= hi.step ? 'on' : ''}"></i>`).join('')}</div><div class="${hi.anim === hi.step ? '' : 'enter'}" style="padding-top:26px">${pick
-    ? `<span class="logo" style="margin-bottom:22px">${LOGO}Dera</span><h1>Who are you?</h1><p class="dim" style="margin-bottom:18px">${LIVE && Store.email ? `Signed in as ${esc(Store.email)}` : 'Pick your name'}</p><div class="whos">${L.map(x => `<button data-me="${x.id}" ${x.ready ? 'disabled' : ''} aria-pressed="${hi.id === x.id}"><span class="tick">${av(x)}<em>${ico('check')}</em></span><b class="cut">${esc(x.name)}</b>${x.ready ? '<small>Taken</small>' : x.room ? `<small>Room ${esc(x.room)}</small>` : ''}</button>`).join('')}</div>`
+    ? `<span class="logo" style="margin-bottom:22px">${LOGO}Dera</span><h1>Who are you?</h1><p class="dim" style="margin-bottom:18px">${LIVE && Store.email ? `Signed in as ${esc(Store.email)}` : 'Pick your name'}</p><div class="whos">${L.map(x => `<button data-me="${x.id}" ${x.ready ? 'disabled' : ''} aria-pressed="${hi.id === x.id}"><span class="tick">${av(x)}<em>${ico('check')}</em></span><b class="cut">${esc(x.name)}</b>${x.ready ? '<small>Taken</small>' : x.room ? `<small>Room ${esc(x.room)}</small>` : ''}</button>`).join('')}</div>${LIVE ? `${L.some(x => x.ready) ? '<p class="dim sm" style="margin-top:16px">Your name says Taken? Sign in with the same Google account you used before, or sign out on the other device first.</p>' : ''}<button class="btn mv2" id="so">Use another Google account</button>` : ''}`
     : `<h1>Hi ${esc(m.name)}</h1><p class="dim" style="margin-bottom:20px">Which days and times can you do jobs?</p><div id="wkx"></div>`}</div><div class="push"></div><div class="btns">${pick ? '' : '<button class="btn soft fit" id="hb">Back</button>'}<button class="btn" id="hx" ${pick && !hi.id ? 'disabled' : ''}>${!pick ? 'Open Dera' : hi.id ? `I am ${esc(m.name)}` : 'Pick yourself'}</button></div></div>`;
   hi.anim = hi.step; const R = $('#hi'); if (!pick) hi.get = weekUI($('#wkx', R), hi.free ?? m.free);
-  $$('[data-me]', R).forEach(b => b.onclick = () => { hi.id = b.dataset.me; hi.free = undefined; const y = R.scrollTop; welcome(); $('#hi').scrollTop = y; });
-  if ($('#hb')) $('#hb').onclick = () => { hi.free = hi.get(); hi.step = 0; welcome(); };
+  $$('[data-me]', R).forEach(b => b.onclick = () => { hi.id = b.dataset.me; hi.free = undefined; const y = R.scrollTop; LIVE ? gate() : welcome(); $('#hi').scrollTop = y; });
+  if ($('#hb')) $('#hb').onclick = () => { hi.free = hi.get(); hi.step = 0; LIVE ? gate() : welcome(); };
   $('#hx').onclick = async () => { if (pick) { hi.step = 1; return welcome(); } const asked = LIVE && canPush() && Notification.permission === 'default' ? Notification.requestPermission().catch(() => {}) : null; const old = Store.me; Store.me = hi.id; fresh = true; if (!await run('welcome', { free: hi.get() }, LIVE ? '' : 'Welcome to Dera')) { Store.me = old; return; } pinged = now(); if (LIVE && Store.st === 'in') { toast('Welcome to Dera'); await asked; await checkAlerts(); render(); } };
 }
 
@@ -1144,13 +1144,13 @@ const signOut = async () => { try { const s = await subNow(); if (s) await s.uns
 
 // Every screen before someone is in the apartment. Returns true while one is showing.
 function gate() {
-  const s = Store.st, app = $('#app'); if (s === 'in') return false;
+  const s = Store.st, app = $('#app'); if (s === 'in') { if (setupCode) { setupCode = null; try { sessionStorage.removeItem('dera-setup'); } catch {} } return false; }
   const other = `<button class="btn mv2" id="so">Use another Google account</button>`;
   if (s === 'load') { app.innerHTML = gateBox('Dera', 'Opening…'); return true; }
   if (s === 'offline') { app.innerHTML = gateBox('No internet', 'Check your connection, then try again.', '<div class="btns"><button class="btn" id="re">Try again</button></div>'); $('#re').onclick = boot; return true; }
-  if (setupCode && (s === 'new' || s === 'out')) return setupScreen(), true;
-  if (s === 'pick') { welcome(); return true; }
-  app.innerHTML = s === 'wait' ? gateBox(`Almost in, ${esc(who(Store.as).name)}`, 'The admin has your request. The app opens by itself once they say yes.', `<p class="dim sm" style="overflow-wrap:anywhere">Signed in as ${esc(Store.email)}</p><div class="btns"><button class="btn soft" id="cx">Change name</button><button class="btn" id="ck">Check again</button></div>`)
+  if (setupCode && s === 'new') return setupScreen(), true;
+  if (s === 'pick') { welcome(); const b = $('#so'); if (b) b.onclick = signOut; return true; }
+  app.innerHTML = s === 'wait' ? gateBox(`Almost in, ${esc(who(Store.as).name)}`, 'The admin has your request. The app opens by itself once they say yes.', `<p class="dim sm" style="overflow-wrap:anywhere">Signed in as ${esc(Store.email)}</p><div class="btns"><button class="btn soft" id="cx">Change name</button><button class="btn" id="ck">Check again</button></div>${other}`)
     : s === 'no' ? gateBox('You were not let in', `The admin declined ${esc(Store.email)}. If that is a mistake, talk to them.`, (Store.S ? '<div class="btns"><button class="btn" id="cx">Pick your name again</button></div>' : '') + other) : s === 'gone' ? gateBox('You have moved out', 'The admin removed you from this apartment.', other)
     : s === 'new' ? gateBox('Almost ready', Store.email ? 'The admin has to sign in first. Come back soon.' : 'If you are the admin, sign in to open the apartment.', Store.email ? other : signBtn('Continue with Google'))
     : gateBox('Jobs, bills and plans for the whole apartment', 'Sign in with Google, then pick your name and your days.', `${isIOS && !standalone() ? `<p class="tipbox">${ico('share')}<span>First tap Share, then <b>Add to Home Screen</b>. Open Dera from there and sign in.</span></p>` : ''}${signBtn('Continue with Google')}`);
@@ -1207,5 +1207,5 @@ async function sync() {
 }
 setInterval(sync, 10000); document.addEventListener('visibilitychange', sync);
 navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.go) { goTab('go=' + e.data.go); close(); if (Store.st === 'in') render(); sync(); } });
-Object.assign(DO, { alerts: turnOn, later: () => { keep('later', Date.now() + 2 * DAY); render(); }, signOut: () => sure('Sign out?', 'Alerts stop on this phone until you sign in again.', 'Sign out', signOut), share: shareLink, install: async () => { installEvent?.prompt(); installEvent = null; close(); }, guest: (id, b) => direct('guest', { id, member: b.dataset.m, yes: !!b.dataset.yes }, b.dataset.yes ? 'They are in' : 'Declined') });
+Object.assign(DO, { alerts: turnOn, later: () => { keep('later', Date.now() + 2 * DAY); render(); }, signOut: () => sure('Sign out?', 'Your name becomes free to pick again. Your jobs and money stay.', 'Sign out', signOut), share: shareLink, install: async () => { installEvent?.prompt(); installEvent = null; close(); }, guest: (id, b) => direct('guest', { id, member: b.dataset.m, yes: !!b.dataset.yes }, b.dataset.yes ? 'They are in' : 'Declined') });
 render(); boot();

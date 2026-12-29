@@ -21,7 +21,7 @@ test('the whole apartment, end to end', async () => {
   // the owner's Google account needs no link, but only while there is no admin
   const own = new Phone(); await own.login('owner'); assert.equal(own.d.st, 'pick'); assert.deepEqual(own.d.S.members.map(m => m.name), ['Ana']);
   // admin
-  assert.equal((await ana.login('ana', CODE)).st, 'pick'); assert.deepEqual(ana.d.S.members.map(m => m.name), ['Ana']); assert.equal((await ana.go('claim', { id: 'm1', free: null })).st, 'in'); assert.equal(ana.d.S.members[0].admin, true); assert.equal((await own.go('state')).st, 'pick'); await own.go('claim', { id: 'm1', free: null }); assert.equal(own.status, 400);
+  assert.equal((await ana.login('ana', CODE)).st, 'pick'); assert.deepEqual(ana.d.S.members.map(m => m.name), ['Ana']); assert.equal((await ana.go('claim', { id: 'm1', free: null })).st, 'in'); assert.equal(ana.d.S.members[0].admin, true); await own.go('claim', { id: 'm1', free: null }); assert.equal(own.status, 400);
   await spy.go('setup', { code: CODE, gid: GID }); assert.equal(spy.status, 403);
   // roommates: name, days, then the admin's yes
   assert.equal((await ben.login('ben')).st, 'pick'); assert.ok(ben.d.S.members.every(m => !('rent' in m) && !('room' in m))); assert.equal(ben.d.S.members.length, 4);
@@ -30,6 +30,13 @@ test('the whole apartment, end to end', async () => {
   await ben.act('seen'); assert.equal(ben.status, 401); await ben.go('guest', { id: 'g-ben', member: 'm2', yes: true }); assert.equal(ben.status, 401);
   await ana.go('state'); assert.deepEqual(ana.d.guests.map(x => [x.member, x.email]), [['m2', 'ben@gmail.com']]); await ana.go('guest', { id: 'g-ben', member: 'm3', yes: true }); assert.equal(ana.status, 400);
   await ana.go('guest', { id: 'g-ben', member: 'm2', yes: true }); assert.equal(ana.d.guests.length, 0); assert.equal((await ben.go('state')).me, 'm2'); assert.equal(ben.d.guests, undefined); assert.equal(ben.d.accts, undefined);
+  // a second device with the same account goes straight in; the name is only free once every device is signed out
+  const ben2 = new Phone(); assert.equal((await ben2.login('ben')).me, 'm2'); await ben.go('logout', {}); assert.equal((await ben2.go('state')).st, 'in'); await ben2.go('logout', {});
+  const other = new Phone(); await other.login('other'); assert.equal(other.d.S.members.find(m => m.id === 'm2').ready, false); assert.equal((await ana.go('state')).accts.m2, undefined);
+  await ben.login('ben'); assert.equal(ben.d.st, 'pick'); assert.equal((await ben.go('claim', { id: 'm2', free: null })).st, 'in'); await other.go('claim', { id: 'm2', free: null }); assert.equal(other.status, 400);
+  // the admin can change device or account, and nobody else can take that place
+  await ana.go('logout', {}); await other.go('claim', { id: 'm1', free: null }); assert.equal(other.status, 400); assert.equal((await other.go('state')).d?.S, undefined); await ana.login('ana2', CODE); assert.deepEqual(ana.d.S.members.map(m => m.name), ['Ana']); assert.equal((await ana.go('claim', { id: 'm1', free: null })).st, 'in'); assert.equal((await ben.go('state')).st, 'in');
+  await spy.login('spy', CODE); assert.equal(spy.d.st, 'pick'); await spy.go('claim', { id: 'm1', free: null }); assert.equal(spy.status, 400); spy.jar = {};
   // two people want the same name at once
   await cy.login('cy'); await spy.login('spy'); await cy.go('claim', { id: 'm3', free: null }); await spy.go('claim', { id: 'm3', free: null });
   await Promise.all([ana.go('guest', { id: 'g-cy', member: 'm3', yes: true }), new Phone().go('state')]); assert.equal((await cy.go('state')).st, 'in'); assert.equal((await spy.go('state')).st, 'pick'); assert.equal(spy.d.S.members.find(m => m.id === 'm3').ready, true);
@@ -38,11 +45,11 @@ test('the whole apartment, end to end', async () => {
   // rent and money stay private on the wire
   assert.deepEqual([...new Set(dev.d.S.members.filter(m => 'rent' in m).map(m => m.id))], ['m4']); assert.ok(!JSON.stringify(dev.d).includes('70000')); assert.equal((await ana.go('state')).S.members[2].rent, 70000);
   await ben.act('settle', { from: 'm2', to: 'm3', cents: 777 }); assert.equal((await ana.go('state')).S.pays.length, 0); assert.equal((await cy.go('state')).S.pays.length, 1);
-  const rc = (await ben.go('photo', jpg, { raw: true })).id; await ben.act('expense', { desc: 'Milk', cents: 400, paidBy: 'm2', split: { m3: 400 }, photo: rc }); assert.equal(ben.status, 200);
+  await ben.go('state'); const rc = (await ben.go('photo', jpg, { raw: true })).id; await ben.act('expense', { desc: 'Milk', cents: 400, paidBy: 'm2', split: { m3: 400 }, photo: rc }); assert.equal(ben.status, 200);
   for (const [p, want] of [[ben, 200], [cy, 200], [ana, 404], [dev, 404], [spy, 404], [new Phone(), 404]]) { await p.go('photo/' + rc); assert.equal(p.status, want); }
   await dev.act('mess', { who: 'm2', note: 'x', photo: rc }); assert.equal(dev.status, 400); await ben.go('photo', Buffer.from('<svg onload=alert(1)>'), { raw: true }); assert.equal(ben.status, 400);
   // only the admin, only from this site
-  for (const [t, a] of [['rent', { member: 'm2', cents: 1 }], ['away', { member: 'm3', on: true }], ['welcome', { free: null }], ['nope', {}], ['constructor', {}]]) { await ben.act(t, a); assert.equal(ben.status, 400, t); } await ben.go('unlink', { member: 'm3' }); assert.equal(ben.status, 403);
+  for (const [t, a] of [['rent', { member: 'm2', cents: 1 }], ['away', { member: 'm3', on: true }], ['welcome', { free: null }], ['jobOn', { id: 'j1', on: false }], ['job', { id: 'j1', name: 'x', from: '00:00', to: '12:00', mins: 10, days: [1] }], ['delJob', { id: 'j1' }], ['shuffle', {}], ['split', { date: '2026-12-29' }], ['assign', { id: (await ana.go('state')).S.tasks[0].id, to: 'm3' }], ['can', { member: 'm2', job: 'j1', on: false }], ['load', { member: 'm2', light: true }], ['settings', { name: 'x', fine: 1 }], ['nope', {}], ['constructor', {}]]) { await ben.act(t, a); assert.equal(ben.status, 400, t); } await ben.go('unlink', { member: 'm3' }); assert.equal(ben.status, 403);
   await ben.go('act', { type: 'seen', a: {} }, { headers: { origin: 'https://evil.com' } }); assert.equal(ben.status, 403);
   // a mess, by anyone: fined at once
   const ph = (await dev.go('photo', jpg, { raw: true })).id; await dev.act('mess', { who: 'm2', note: 'Plates', photo: ph }); assert.equal(dev.status, 200); assert.equal((await cy.go('state')).S.fines.length, 1); await cy.go('photo/' + ph); assert.equal(cy.status, 200);

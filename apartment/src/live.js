@@ -10,13 +10,13 @@ const signOut = async () => { try { const s = await subNow(); if (s) await s.uns
 
 // Every screen before someone is in the apartment. Returns true while one is showing.
 function gate() {
-  const s = Store.st, app = $('#app'); if (s === 'in') return false;
+  const s = Store.st, app = $('#app'); if (s === 'in') { if (setupCode) { setupCode = null; try { sessionStorage.removeItem('dera-setup'); } catch {} } return false; }
   const other = `<button class="btn mv2" id="so">Use another Google account</button>`;
   if (s === 'load') { app.innerHTML = gateBox('Dera', 'Opening…'); return true; }
   if (s === 'offline') { app.innerHTML = gateBox('No internet', 'Check your connection, then try again.', '<div class="btns"><button class="btn" id="re">Try again</button></div>'); $('#re').onclick = boot; return true; }
-  if (setupCode && (s === 'new' || s === 'out')) return setupScreen(), true;
-  if (s === 'pick') { welcome(); return true; }
-  app.innerHTML = s === 'wait' ? gateBox(`Almost in, ${esc(who(Store.as).name)}`, 'The admin has your request. The app opens by itself once they say yes.', `<p class="dim sm" style="overflow-wrap:anywhere">Signed in as ${esc(Store.email)}</p><div class="btns"><button class="btn soft" id="cx">Change name</button><button class="btn" id="ck">Check again</button></div>`)
+  if (setupCode && s === 'new') return setupScreen(), true;
+  if (s === 'pick') { welcome(); const b = $('#so'); if (b) b.onclick = signOut; return true; }
+  app.innerHTML = s === 'wait' ? gateBox(`Almost in, ${esc(who(Store.as).name)}`, 'The admin has your request. The app opens by itself once they say yes.', `<p class="dim sm" style="overflow-wrap:anywhere">Signed in as ${esc(Store.email)}</p><div class="btns"><button class="btn soft" id="cx">Change name</button><button class="btn" id="ck">Check again</button></div>${other}`)
     : s === 'no' ? gateBox('You were not let in', `The admin declined ${esc(Store.email)}. If that is a mistake, talk to them.`, (Store.S ? '<div class="btns"><button class="btn" id="cx">Pick your name again</button></div>' : '') + other) : s === 'gone' ? gateBox('You have moved out', 'The admin removed you from this apartment.', other)
     : s === 'new' ? gateBox('Almost ready', Store.email ? 'The admin has to sign in first. Come back soon.' : 'If you are the admin, sign in to open the apartment.', Store.email ? other : signBtn('Continue with Google'))
     : gateBox('Jobs, bills and plans for the whole apartment', 'Sign in with Google, then pick your name and your days.', `${isIOS && !standalone() ? `<p class="tipbox">${ico('share')}<span>First tap Share, then <b>Add to Home Screen</b>. Open Dera from there and sign in.</span></p>` : ''}${signBtn('Continue with Google')}`);
@@ -73,5 +73,5 @@ async function sync() {
 }
 setInterval(sync, 10000); document.addEventListener('visibilitychange', sync);
 navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.go) { goTab('go=' + e.data.go); close(); if (Store.st === 'in') render(); sync(); } });
-Object.assign(DO, { alerts: turnOn, later: () => { keep('later', Date.now() + 2 * DAY); render(); }, signOut: () => sure('Sign out?', 'Alerts stop on this phone until you sign in again.', 'Sign out', signOut), share: shareLink, install: async () => { installEvent?.prompt(); installEvent = null; close(); }, guest: (id, b) => direct('guest', { id, member: b.dataset.m, yes: !!b.dataset.yes }, b.dataset.yes ? 'They are in' : 'Declined') });
+Object.assign(DO, { alerts: turnOn, later: () => { keep('later', Date.now() + 2 * DAY); render(); }, signOut: () => sure('Sign out?', 'Your name becomes free to pick again. Your jobs and money stay.', 'Sign out', signOut), share: shareLink, install: async () => { installEvent?.prompt(); installEvent = null; close(); }, guest: (id, b) => direct('guest', { id, member: b.dataset.m, yes: !!b.dataset.yes }, b.dataset.yes ? 'They are in' : 'Declined') });
 render(); boot();
