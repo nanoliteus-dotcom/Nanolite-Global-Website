@@ -19,4 +19,5 @@ for(const route of JSON.parse(await readFile(path.join(root,'tools/atlas-routes.
   await mkdir(directory,{recursive:true});
   await copyFile(path.join(root,'Atlas/index.html'),path.join(directory,'index.html'));
 }
+await cp(path.join(root,'apartment/public'),path.join(dist,'apartment11061'),{recursive:true});
 console.log(`Built ${pages.length} Global pages, ${assets.size} referenced assets, and the Atlas website at /Atlas/.`);

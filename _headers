@@ -11,3 +11,7 @@
 
 /assets/nanolite-catalogue.pdf
   Cache-Control: no-cache
+/apartment11061/*
+  Cache-Control: no-cache
+  X-Robots-Tag: noindex, nofollow
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'

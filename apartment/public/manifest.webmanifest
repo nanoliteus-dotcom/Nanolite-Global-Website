@@ -1,0 +1,31 @@
+{
+ "id": "/apartment11061/",
+ "name": "Dera",
+ "short_name": "Dera",
+ "description": "Jobs, bills and plans for the apartment",
+ "start_url": "/apartment11061/",
+ "scope": "/apartment11061/",
+ "display": "standalone",
+ "background_color": "#26315c",
+ "theme_color": "#ffffff",
+ "icons": [
+  {
+   "src": "/apartment11061/icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "/apartment11061/icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "/apartment11061/icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ]
+}
