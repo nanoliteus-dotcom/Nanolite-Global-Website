@@ -524,7 +524,7 @@ function balances(S, me) {
     if (k === e.paidBy) continue;
     if (e.paidBy === me) add(k, v); else if (k === me) add(e.paidBy, -v);
   }
-  for (const f of S.fines) if (f.st === 'on') for (const [k, v] of Object.entries(f.shares)) { if (f.who === me) add(k, -v); else if (k === me) add(f.who, v); }
+  for (const f of S.fines) if (f.st === 'on') for (const [k, v] of Object.entries(f.shares || {})) { if (f.who === me) add(k, -v); else if (k === me) add(f.who, v); }
   for (const p of S.pays) if (!p.del) { if (p.from === me) add(p.to, p.cents); else if (p.to === me) add(p.from, -p.cents); }
   return b;
 }
@@ -565,7 +565,7 @@ function notices(S, id, now) {
     if (c.st === 'open' && c.by !== id && !c.yes.includes(id) && !c.nos?.includes(id) && voters(S, c, now).includes(id)) add(c.id, c.at, `${name(c.by)} asks for another chance`, `For ${low}. ${yesNeed(S, c, now)} yeses are enough.`, 'today', t.icon);
     if (c.by === id && c.st === 'yes') add(c.id + 'y', c.end, 'You got another chance', `Do ${low} by tomorrow at 11:59 PM. No fine.`, 'today', t.icon); if (c.by === id && c.st === 'no') add(c.id + 'n', c.end, 'Another chance was declined', `For ${low}`, 'today', t.icon); }
   if (m.admin) { for (const t of S.tasks) if (t.dispute) add(t.id + 'j', t.dispute.at, `Was ${t.name.toLowerCase()} done?`, `${name(t.dispute.by)} reported ${name(t.who)}`, 'today', t.icon); for (const x of S.messes) if (x.st === 'open') add(x.id, x.at, 'Mess reported', `${name(x.by)} says ${name(x.who)}: ${x.note}`, 'house', 'spill'); for (const x of S.fund) if (x.wait) add(x.id, x.at, `${name(x.who)} added ${usd(x.cents)} to the fund`, 'Confirm when you get it', 'money', 'pay'); }
-  for (const f of S.fines) if (f.st === 'on') { if (f.who === id) add(f.id, f.at, `You were fined ${usd(f.cents)}`, f.rent ? 'Rent was not paid by the 10th' : f.cook ? `${name(f.cook)} cooked instead` : f.auto ? 'Dinner was not cooked' : f.name, 'money', f.icon); else if (f.rent && f.shares[id]) add(f.id, f.at, `Late rent: ${name(f.who)}`, `Fined ${usd(f.cents)}, owed to you`, 'money', 'rent'); }
+  for (const f of S.fines) if (f.st === 'on') { if (f.who === id) add(f.id, f.at, `You were fined ${usd(f.cents)}`, f.rent ? 'Rent was not paid by the 10th' : f.cook ? `${name(f.cook)} cooked instead` : f.auto ? 'Dinner was not cooked' : f.name, 'money', f.icon); else if (f.rent && f.shares?.[id]) add(f.id, f.at, `Late rent: ${name(f.who)}`, `Fined ${usd(f.cents)}, owed to you`, 'money', 'rent'); }
   for (const e of S.exps) if (!e.del && e.by !== id && e.split[id] && e.paidBy !== id) add(e.id, e.made || e.at, `${name(e.paidBy)} added ${e.desc.toLowerCase()}`, `Your share is ${usd(e.split[id])}`, 'money', 'money');
   // Changes go only to the people in that expense, and a payment only ever concerns the two people in it.
   const verb = { edit: 'changed', del: 'deleted', back: 'restored' };
@@ -707,7 +707,7 @@ function countUp() {
   const v = +el.dataset.v, t0 = performance.now(), go = t => { const k = Math.min(1, (t - t0) / 700); el.textContent = usd(k < 1 ? Math.round(v * (1 - (1 - k) ** 3)) : v); if (k < 1 && el.isConnected) requestAnimationFrame(go); }; requestAnimationFrame(go);
 }
 function vToday() {
-  const T = today(), mine = st().tasks.filter(t => t.who === Store.me && ((t.date === T && t.st === 'todo') || canFinish(t, Store.me, now()))).sort((a, b) => a.due - b.due);
+  const T = today(), saveable = t => t.fineId && now() < t.due + 2 * DAY && (canAsk(st(), t, Store.me, now()) || myChance(t)?.st === 'open'), mine = st().tasks.filter(t => t.who === Store.me && ((t.date === T && t.st === 'todo') || canFinish(t, Store.me, now()) || saveable(t))).sort((a, b) => a.due - b.due);
   const nextUp = st().tasks.filter(t => t.who === Store.me && t.date > T).sort((a, b) => a.due - b.due)[0], didToday = st().tasks.some(t => t.who === Store.me && t.date === T && t.st === 'done');
   const free = `<div class="free"><p>${me().away ? 'You are marked away' : didToday ? 'All done for today' : 'No job for you today'}</p><p class="dim">${nextUp ? `${nextUp.date === addDays(T, 1) ? 'Tomorrow' : short(nextUp.due)}: ${esc(nextUp.name)}, by ${compact(nextUp.due)}` : st().settings.start > addDays(T, 1) ? `Jobs start ${day(st().settings.start)}` : 'Nothing tomorrow yet'}</p></div>`;
   const list = when === 'past' ? st().tasks.filter(t => t.date < T).sort((a, b) => b.due - a.due).slice(0, 60) : st().tasks.filter(t => t.date === (when === 'today' ? T : addDays(T, 1))).sort((a, b) => a.due - b.due);
@@ -718,13 +718,13 @@ function vToday() {
   <div>${list.map(t => (when === 'past' && last !== t.date ? (last = t.date, `<h2>${day(t.date)}</h2>`) : '') + row(t)).join('') || '<p class="dim" style="padding:24px 0">No jobs here yet.</p>'}</div>`;
 }
 function turn(t) {
-  const n = now(), open = n >= t.start, late = t.st === 'missed', h = st().handoffs.find(h => h.taskId === t.id && h.st === 'open');
+  const fined = !!t.fineId, n = now(), open = n >= t.start, late = t.st === 'missed', h = st().handoffs.find(h => h.taskId === t.id && h.st === 'open');
   const pct = late ? 100 : open ? Math.min(100, (n - t.start) / (t.due - t.start) * 100) : 0;
   return `<section class="turn ${late ? 'late' : ''}">${art(t.icon)}<div class="txt"><p class="sm" style="font-weight:600">${late ? 'Deadline passed' : 'Your turn'}</p><h3>${esc(t.name)}</h3><p class="sm">${esc(t.detail)}</p></div>
-  <div class="bar"><i style="width:${pct}%"></i></div><p class="sm num">${late ? `Was due ${compact(t.due)}. Finish it now.` : open ? `${t.chance ? 'Last chance, due' : 'Due'} ${dateOf(t.due, tzone()) === today() ? '' : 'tomorrow '}${compact(t.due)}${t.chance ? '' : `, ${left(t.due - n)} left`}` : `Opens ${compact(t.start)}, due ${compact(t.due)}`}</p>
+  <div class="bar"><i style="width:${pct}%"></i></div><p class="sm num">${fined ? `You were fined ${usd(st().settings.fine)}. If 3 roommates say yes, it goes away and you do the job by tomorrow.` : late ? `Was due ${compact(t.due)}. Finish it now.` : open ? `${t.chance ? 'Last chance, due' : 'Due'} ${dateOf(t.due, tzone()) === today() ? '' : 'tomorrow '}${compact(t.due)}${t.chance ? '' : `, ${left(t.due - n)} left`}` : `Opens ${compact(t.start)}, due ${compact(t.due)}`}</p>
   ${t.pay ? `<p class="sm">${esc(who(t.pay.from).name)} owes you ${usd(t.pay.cents)} when it is done</p>` : ''}
   ${h ? `<p class="sm" style="margin-top:8px">Asked ${esc(who(h.to).name)}. ${!h.accepted ? 'Waiting for a yes.' : 'Waiting for admin approval.'}</p>` : ''}
-  <div class="btns"><button class="btn" data-do="finish" data-id="${t.id}" ${open ? '' : 'disabled'}>${ico('camera')}Photo and finish</button>${late || t.pay ? '' : h ? `<button class="btn ghost fit" data-do="cancelHandoff" data-id="${h.id}">Cancel ask</button>` : `<button class="btn ghost fit" data-do="handoff" data-id="${t.id}">Hand off</button>`}</div>${late ? chanceBtn(t) : ''}${t.monthly && !late && !t.chance ? `<button class="btn mv" data-do="move" data-id="${t.id}">${ico('calendar-clock')}Move to another day</button>` : ''}</section>`;
+  ${fined ? '' : `<div class="btns"><button class="btn" data-do="finish" data-id="${t.id}" ${open ? '' : 'disabled'}>${ico('camera')}Photo and finish</button>${late || t.pay ? '' : h ? `<button class="btn ghost fit" data-do="cancelHandoff" data-id="${h.id}">Cancel ask</button>` : `<button class="btn ghost fit" data-do="handoff" data-id="${t.id}">Hand off</button>`}</div>`}${late ? chanceBtn(t, fined ? 'wide' : 'mv') : ''}${t.monthly && !late && !t.chance ? `<button class="btn mv" data-do="move" data-id="${t.id}">${ico('calendar-clock')}Move to another day</button>` : ''}</section>`;
 }
 function ask(h) {
   const t = task(h.taskId), toMe = h.to === Store.me && !h.accepted;
@@ -736,9 +736,7 @@ const chanceBtn = (t, c = 'mv') => { const x = myChance(t), v = x?.st === 'open'
 // Requests I still have to answer, and my own fined jobs that can still be saved.
 const votesDue = () => st().chances.filter(c => c.st === 'open' && !c.yes.includes(Store.me) && !c.nos?.includes(Store.me) && voters(st(), c, now()).includes(Store.me));
 function chanceCards() {
-  const mine = st().tasks.filter(t => t.fineId && t.who === Store.me && now() < t.due + 2 * DAY && (canAsk(st(), t, Store.me, now()) || myChance(t)?.st === 'open'));
-  return mine.map(t => `<div class="ask"><b>You were fined ${usd(st().settings.fine)} for ${esc(t.name.toLowerCase())}</b><p class="dim sm">If 3 roommates say yes, the fine goes away and you do it by tomorrow.</p>${chanceBtn(t, 'soft wide')}</div>`).join('')
-    + votesDue().map(c => { const t = task(c.taskId), v = yesNeed(st(), c, now()); return `<div class="ask"><b>Give ${esc(who(c.by).name)} another chance?</b><p class="dim sm">${esc(t.name)}, due ${short(t.due)}. New deadline: tomorrow, 11:59 PM.</p>${c.note ? `<p class="sm" style="margin-top:4px">“${esc(c.note)}”</p>` : ''}<p class="dim sm">${c.yes.length} of ${v} yeses so far</p><div class="btns"><button class="btn" data-do="voteChance" data-id="${c.id}" data-yes="1">Yes, one more</button><button class="btn soft" data-do="voteChance" data-id="${c.id}">No</button></div></div>`; }).join('');
+  return votesDue().map(c => { const t = task(c.taskId), v = yesNeed(st(), c, now()); return `<div class="ask"><b>Give ${esc(who(c.by).name)} another chance?</b><p class="dim sm">${esc(t.name)}, due ${short(t.due)}. New deadline: tomorrow, 11:59 PM.</p>${c.note ? `<p class="sm" style="margin-top:4px">“${esc(c.note)}”</p>` : ''}<p class="dim sm">${c.yes.length} of ${v} yeses so far</p><div class="btns"><button class="btn" data-do="voteChance" data-id="${c.id}" data-yes="1">Yes, one more</button><button class="btn soft" data-do="voteChance" data-id="${c.id}">No</button></div></div>`; }).join('');
 }
 const judgeCard = t => `<div class="ask"><b>Did ${esc(who(t.who).name)} do ${esc(t.name.toLowerCase())}?</b><p class="dim sm">${esc(nm(t.dispute.by))} says it is not done</p><div class="vs"><div><img src="${esc(Store.photo(t.photo))}" alt="Photo sent as done"><span class="dim">${esc(who(t.who).name)}, ${clock(t.doneAt)}</span></div><div><img src="${esc(Store.photo(t.dispute.photo))}" alt="Photo sent as not done"><span class="dim">${esc(nm(t.dispute.by))}, ${clock(t.dispute.at)}</span></div></div>
   <div class="btns"><button class="btn" data-do="judge" data-id="${t.id}">It was done</button><button class="btn red" data-do="judge" data-id="${t.id}" data-yes="1">${now() > t.due ? 'Not done, ' + usd(st().settings.fine) : 'Not done'}</button></div></div>`;
@@ -762,7 +760,7 @@ function assignSheet(d, open) {
 function feed(withId) {
   const S = st(), M = Store.me, out = [];
   for (const e of S.exps) if (inExp(e, M) && !(e.sys && e.del)) out.push({ del: e.del, log: e.log, k: e.sys ? 'hand' : 'exp', id: e.id, at: e.at, name: e.desc, ic: e.sys ? art('pay', 'still') : itemIcon(e.desc), sub: `${esc(nm(e.paidBy))} ${e.sys ? 'did it' : 'paid ' + usd(e.cents)}`, net: e.paidBy === M ? e.cents - (e.split[M] || 0) : -(e.split[M] || 0), who: e.paidBy === M ? Object.keys(e.split) : [e.paidBy], pic: e.photo });
-  for (const x of S.fines) if (!x.rent || x.who === M || me().admin) out.push({ k: 'fine', id: x.id, at: x.at, name: x.name, ic: art(x.icon, 'still'), sub: `${esc(nm(x.who))} fined ${usd(x.cents)}${x.st === 'waived' ? ', waived' : ''}`, net: x.st === 'waived' ? 0 : x.who === M ? -x.cents : x.shares[M] || 0, who: x.who === M ? Object.keys(x.shares) : [x.who] });
+  for (const x of S.fines) if (!x.rent || x.who === M || me().admin) out.push({ k: 'fine', id: x.id, at: x.at, name: x.name, ic: art(x.icon, 'still'), sub: `${esc(nm(x.who))} fined ${usd(x.cents)}${x.st === 'waived' ? ', waived' : ''}`, net: x.st === 'waived' ? 0 : x.who === M ? -x.cents : x.shares?.[M] || 0, who: x.who === M ? Object.keys(x.shares || {}) : [x.who] });
   for (const p of S.pays) if (inPay(p, M)) out.push({ del: p.del, log: p.log, k: 'pay', id: p.id, at: p.at, name: `${nm(p.from)} paid ${p.to === M ? 'you' : who(p.to).name}`, ic: art('pay', 'still'), sub: p.to === M ? 'Paid to you' : 'You paid', cents: p.cents, who: [p.from, p.to] });
   return out.filter(x => !withId || x.who.includes(withId)).sort((a, b) => b.at - a.at);
 }
@@ -773,7 +771,7 @@ const changes = (x, first) => `<h2>Changes</h2><div class="log"><p>${first}</p>$
 function vMoney() {
   const b = balances(st(), Store.me), ppl = [...new Set([...others().map(m => m.id), ...Object.keys(b)])].map(id => [id, b[id] || 0]).filter(([id, v]) => v || !who(id).gone).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1])), up = ppl.reduce((s, [, v]) => s + Math.max(v, 0), 0), dn = ppl.reduce((s, [, v]) => s + Math.max(-v, 0), 0), net = up - dn, big = Math.max(...ppl.map(([, v]) => Math.abs(v)), 1);
   const mon = today().slice(0, 7), ex = st().exps.filter(e => !e.del && !e.sys && (e.split[Store.me] || e.paidBy === Store.me) && dateOf(e.at, tzone()).startsWith(mon)), all = feed(), F = all.filter(e => kind === 'all' || e.k === kind);
-  const fines = st().fines.filter(x => x.st === 'on' && dateOf(x.at, tzone()).startsWith(mon)).reduce((s, x) => s + (x.who === Store.me ? -x.cents : x.shares[Store.me] || 0), 0);
+  const fines = st().fines.filter(x => x.st === 'on' && dateOf(x.at, tzone()).startsWith(mon)).reduce((s, x) => s + (x.who === Store.me ? -x.cents : x.shares?.[Store.me] || 0), 0);
   return `<section class="bal"><p>${net > 0 ? 'You are owed' : net < 0 ? 'You owe' : 'All settled up'}</p><p class="fig num" id="net" data-v="${Math.abs(net)}">${usd(Math.abs(net))}</p>${up || dn ? `<div class="two2">${up ? `<i style="flex:${up};background:#7fdcae"></i>` : ''}${dn ? `<i style="flex:${dn};background:#ff9279"></i>` : ''}</div><div class="ends num"><span>Coming in ${usd(up)}</span><span>Going out ${usd(dn)}</span></div>` : ''}</section>
   <div class="stats num"><div><b>${usd(ex.reduce((s, e) => s + e.cents, 0))}</b><span>Shared bills</span></div><div><b>${usd(ex.reduce((s, e) => s + (e.split[Store.me] || 0), 0))}</b><span>Your share</span></div><div><b>${fines > 0 ? '+' : ''}${usd(fines)}</b><span>From fines</span></div></div>
   <button class="row" style="background:var(--soft);border-radius:18px;padding:12px 14px;margin-top:10px;border:0" data-do="fund"><span class="ic" style="background:var(--sun);color:#1b1500">${ico('piggy-bank')}</span><span class="g"><b>Apartment fund</b><span class="dim sm">${me().admin && st().fund.some(x => x.wait) ? 'Money to confirm' : 'For hangouts'}</span></span><b class="num">${usd(fundOf(st()))}</b></button>
@@ -1027,7 +1025,7 @@ function jobSheet(j) {
 }
 function expSheet(e, pre) {
   const my = Store.me, ppl = [me(), ...others()];
-  let ids = new Set(e ? Object.keys(e.split) : pre ? pre.ids : ppl.filter(m => !m.noBuy && !m.away).map(m => m.id)), other = e && e.paidBy !== my ? e.paidBy : null;
+  let ids = new Set(e ? Object.keys(e.split) : pre ? pre.ids : ppl.filter(m => m.id === my || (!m.noBuy && !m.away)).map(m => m.id)), other = e && e.paidBy !== my ? e.paidBy : null;
   let quick = 0, more = !!e && !['quick', 'equal'].includes(e.mode), mode = 'exact', payer = e?.paidBy || my, vals = {}, photo = e?.photo || null, cam = false;
   if (e) for (const k in e.split) vals[k] = (e.split[k] / 100).toFixed(2);
   if (e && !more) { const own = e.split[e.paidBy]; quick = (e.paidBy === my ? 0 : 2) + (own ? 0 : 1); if (!own) ids.add(e.paidBy); }

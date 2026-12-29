@@ -2,6 +2,12 @@ name = "nanolite-global-website"
 compatibility_date = "2026-10-06"
 # Only /apartment11061/api/* runs code (see apartment/README.md). Every other page is a plain file.
 main = "apartment/server/worker.mjs"
+workers_dev = true
+# nanoliteglobal.com itself is served by Cloudflare Pages. Only the apartment app is sent here.
+routes = [
+  { pattern = "nanoliteglobal.com/apartment11061*", zone_name = "nanoliteglobal.com" },
+  { pattern = "www.nanoliteglobal.com/apartment11061*", zone_name = "nanoliteglobal.com" },
+]
 
 [assets]
 directory = "./dist"
