@@ -1295,7 +1295,7 @@ function trialSheet() {
   addEventListener('touchstart', e => { const m = e.target.closest?.('#main'); y0 = !busy && m && m.scrollTop <= 0 && e.touches.length === 1 && !dlg.open ? e.touches[0].clientY : null; x0 = e.touches[0].clientX; pull = 0; }, { passive: true });
   addEventListener('touchmove', e => { if (y0 === null) return; const dy = e.touches[0].clientY - y0; if (!pull && (dy < 6 || Math.abs(e.touches[0].clientX - x0) > dy)) { if (dy < -4 || Math.abs(e.touches[0].clientX - x0) > 10) y0 = null; return; } if (e.cancelable) e.preventDefault(); pull = Math.max(0, Math.min(84, (dy - 6) * .5)); set(pull); p.classList.toggle('go', pull > 54); }, { passive: false });
   const end = async () => { if (y0 === null) return; y0 = null; if (pull <= 54) { pull = 0; return set(0, true); } pull = 0; busy = true; p.classList.add('spin'); set(50, true); const t = Date.now();
-    try { if (LIVE) { await Store.refresh(); if (await newVersion()) return location.reload(); } else Store.tick(); render(); set(50); toast('Up to date'); } catch (e) { toast(e.message); } await new Promise(r => setTimeout(r, Math.max(0, 500 - (Date.now() - t)))); p.classList.remove('spin', 'go'); set(0, true); busy = false; };
+    try { if (LIVE) { await Store.refresh(); if (await newVersion()) return location.reload(); } else Store.tick(); render(); set(50); } catch (e) { toast(e.message); } await new Promise(r => setTimeout(r, Math.max(0, 500 - (Date.now() - t)))); p.classList.remove('spin', 'go'); set(0, true); busy = false; };
   addEventListener('touchend', end); addEventListener('touchcancel', end);
 }
 
