@@ -16,6 +16,8 @@ run_worker_first = ["/apartment11061/api/*"]
 
 [vars]
 # Fingerprint of the one-time admin setup code, not the code itself. It stops working once the admin has joined.
+# Fingerprint of the owner's Google account, which becomes the admin on first sign-in.
+ADMIN_HASH = "Xr5C5NQ74qQlBRmh0MISRO3O72lyOKNxbgIt9x0m_a8"
 SETUP_HASH = "I7GauzAysdFK1_BNzMudS3MsNrR361B4v3GhwkG3snk"
 
 [[durable_objects.bindings]]

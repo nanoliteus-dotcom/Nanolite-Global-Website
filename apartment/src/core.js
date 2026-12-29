@@ -60,15 +60,13 @@ const runsOn = (j, date) => j.start && date < j.start ? false : j.once === date 
 function nextRun(j, from) { for (let i = 0; i < 70; i++) { const d = addDays(from, i); if (runsOn(j, d)) return d; } return null; }
 
 /* ---------- who is free ---------- */
-// m.free is null (home any time) or { weekday: [from, to] } for the days a person can do jobs. 18:00 to 08:00 runs overnight, 00:00 to 00:00 is the whole day.
+// m.free is null (home any time) or { weekday: [from, to] } for the days a person can do jobs. 17:00 to 09:00 means out from 9 to 5 and home before and after, 00:00 to 00:00 is the whole day.
 const MIN_DAYS = 3, MAX_WEEK = 6; // everyone gives at least 3 days, and gets at least one day off in any 7
 const ALLDAY = ['00:00', '00:00'];
 function homeSpans(m, date) {
-  if (!m.free) return [[-1440, 2880]];
-  const out = [];
-  for (const k of [-1, 0]) { const h = m.free[weekday(addDays(date, k))]; if (!h) continue; const a = mins(h[0]); let b = mins(h[1]); if (b <= a) b += 1440; out.push([a + k * 1440, b + k * 1440]); }
-  out.sort((x, y) => x[0] - y[0]); if (out.length === 2 && out[1][0] <= out[0][1]) return [[out[0][0], Math.max(out[0][1], out[1][1])]];
-  return out;
+  if (!m.free) return [[0, 1440]]; const h = m.free[weekday(date)]; if (!h) return []; const a = mins(h[0]), b = mins(h[1]);
+  if (a === b) return [[0, 1440]]; if (a < b) return [[a, b]];
+  return [[0, b], [a, 1440]].filter(x => x[1] > x[0]); // out in the middle of the day: home before and after
 }
 // Longest unbroken stretch at home (in minutes) inside a window on a date.
 const freeStretch = (m, date, from, to) => Math.max(0, ...homeSpans(m, date).map(([a, b]) => Math.min(b, to) - Math.max(a, from)));

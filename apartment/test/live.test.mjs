@@ -18,8 +18,10 @@ test('the whole apartment, end to end', async () => {
   for (const bad of [{ aud: 'other' }, { iss: 'https://evil.com' }, { exp: 1 }, { nonce: 'x' }, { email_verified: false }]) { await spy.login('spy', CODE, bad); assert.equal(spy.status, 400, JSON.stringify(bad)); }
   assert.ok(!spy.jar.dera);
   const early = new Phone(); assert.equal((await early.login('early')).st, 'new'); assert.equal(early.d.S, undefined);
+  // the owner's Google account needs no link, but only while there is no admin
+  const own = new Phone(); await own.login('owner'); assert.equal(own.d.st, 'pick'); assert.deepEqual(own.d.S.members.map(m => m.name), ['Ana']);
   // admin
-  assert.equal((await ana.login('ana', CODE)).st, 'pick'); assert.deepEqual(ana.d.S.members.map(m => m.name), ['Ana']); assert.equal((await ana.go('claim', { id: 'm1', free: null })).st, 'in'); assert.equal(ana.d.S.members[0].admin, true);
+  assert.equal((await ana.login('ana', CODE)).st, 'pick'); assert.deepEqual(ana.d.S.members.map(m => m.name), ['Ana']); assert.equal((await ana.go('claim', { id: 'm1', free: null })).st, 'in'); assert.equal(ana.d.S.members[0].admin, true); assert.equal((await own.go('state')).st, 'pick'); await own.go('claim', { id: 'm1', free: null }); assert.equal(own.status, 400);
   await spy.go('setup', { code: CODE, gid: GID }); assert.equal(spy.status, 403);
   // roommates: name, days, then the admin's yes
   assert.equal((await ben.login('ben')).st, 'pick'); assert.ok(ben.d.S.members.every(m => !('rent' in m) && !('room' in m))); assert.equal(ben.d.S.members.length, 4);

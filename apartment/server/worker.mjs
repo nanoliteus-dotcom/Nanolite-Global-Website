@@ -77,7 +77,7 @@ export class Apartment extends DurableObject {
       if (path === 'session') {
         const [state, nonce, code] = (cookies.dera_in || '').split('.'); if (!state || state !== a.state) throw new Stop(400, 'That sign-in took too long. Try again.');
         const who = await checkToken(a.id_token, { gid: this.kv('gid'), nonce, certs: local ? this.env.GOOGLE_CERTS : undefined }), token = rand(), h = await hash(token);
-        const boss = !!code && !this.kv('open') && await this.isSetup(code);
+        const boss = !this.kv('open') && ((!!code && await this.isSetup(code)) || await hash('admin:' + who.email.toLowerCase()) === this.env.ADMIN_HASH);
         this.db.exec('DELETE FROM sessions WHERE exp < ?', Date.now()); this.db.exec('INSERT INTO sessions VALUES (?, ?, ?, ?)', h, who.sub, Date.now() + SESSION, JSON.stringify({ email: who.email, name: who.name, picture: who.picture, boss }));
         return out(this.payload(await this.session(token)), 200, [cookie('dera', token, SESSION / 1000), cookie('dera_in', '', 0)]);
       }

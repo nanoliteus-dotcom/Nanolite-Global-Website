@@ -62,15 +62,13 @@ const runsOn = (j, date) => j.start && date < j.start ? false : j.once === date 
 function nextRun(j, from) { for (let i = 0; i < 70; i++) { const d = addDays(from, i); if (runsOn(j, d)) return d; } return null; }
 
 /* ---------- who is free ---------- */
-// m.free is null (home any time) or { weekday: [from, to] } for the days a person can do jobs. 18:00 to 08:00 runs overnight, 00:00 to 00:00 is the whole day.
+// m.free is null (home any time) or { weekday: [from, to] } for the days a person can do jobs. 17:00 to 09:00 means out from 9 to 5 and home before and after, 00:00 to 00:00 is the whole day.
 const MIN_DAYS = 3, MAX_WEEK = 6; // everyone gives at least 3 days, and gets at least one day off in any 7
 const ALLDAY = ['00:00', '00:00'];
 function homeSpans(m, date) {
-  if (!m.free) return [[-1440, 2880]];
-  const out = [];
-  for (const k of [-1, 0]) { const h = m.free[weekday(addDays(date, k))]; if (!h) continue; const a = mins(h[0]); let b = mins(h[1]); if (b <= a) b += 1440; out.push([a + k * 1440, b + k * 1440]); }
-  out.sort((x, y) => x[0] - y[0]); if (out.length === 2 && out[1][0] <= out[0][1]) return [[out[0][0], Math.max(out[0][1], out[1][1])]];
-  return out;
+  if (!m.free) return [[0, 1440]]; const h = m.free[weekday(date)]; if (!h) return []; const a = mins(h[0]), b = mins(h[1]);
+  if (a === b) return [[0, 1440]]; if (a < b) return [[a, b]];
+  return [[0, b], [a, 1440]].filter(x => x[1] > x[0]); // out in the middle of the day: home before and after
 }
 // Longest unbroken stretch at home (in minutes) inside a window on a date.
 const freeStretch = (m, date, from, to) => Math.max(0, ...homeSpans(m, date).map(([a, b]) => Math.min(b, to) - Math.max(a, from)));
@@ -969,17 +967,28 @@ const dayPick = d => `<div class="chips days">${DAYS.map((n, i) => `<button type
 const wireDays = r => $$('[data-d]', r).forEach(b => b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true')), getDays = r => $$('[data-d][aria-pressed=true]', r).map(b => +b.dataset.d);
 
 // Which days a person can do jobs, and when they are home on those days.
-const DAYTIME = ['05:00', '23:00'];
+// The middle of the slider is the time out (or, for night workers, the time home).
+const OUT = ['17:00', '09:00'], hhmm = n => `${pad(Math.floor(n / 60) % 24)}:${pad(n % 60)}`, tick24 = n => n % 1440 === 0 ? 'midnight' : n === 720 ? 'noon' : hm(hhmm(n));
 function weekUI(el, free) {
-  const on = new Set(free ? Object.keys(free).map(Number) : DAYS.map((_, i) => i)), H = DAYS.map((_, i) => [...(free?.[i] || DAYTIME)]).map(h => h[0] === h[1] ? [...DAYTIME] : h), F = Object.values(free || {}), all = h => h[0] === h[1];
-  let how = !F.length || F.every(all) ? 'all' : F.every(h => h.join() === F[0].join()) ? 'same' : 'each', S = how === 'same' ? [...F[0]] : [...DAYTIME];
-  const time = (k, h) => `<div class="tm"><input class="in" type="time" data-t2="${k}" data-e="0" value="${h[0]}" aria-label="Home from"><span>to</span><input class="in" type="time" data-t2="${k}" data-e="1" value="${h[1]}" aria-label="Home until"></div>`;
+  const on = new Set(free ? Object.keys(free).map(Number) : DAYS.map((_, i) => i)), F = Object.values(free || {}), all = h => h[0] === h[1];
+  // One row: lo and hi are the two ends in minutes, night means the middle is home instead of out.
+  const read = h => { if (!h || all(h)) h = OUT; const a = mins(h[0]), b = mins(h[1]); return a > b ? { lo: b, hi: a, night: false } : { lo: a, hi: b || 1440, night: true }; };
+  const save = x => x.night ? [hhmm(x.lo), hhmm(x.hi)] : [hhmm(x.hi), hhmm(x.lo)];
+  const H = DAYS.map((_, i) => read(free?.[i])), S = read(F.find(h => !all(h)));
+  let how = !F.length || F.every(all) ? 'all' : F.every(h => h.join() === F[0].join()) ? 'same' : 'each';
+  // Always says it in work hours: the block is work, whatever is outside it is home. Night workers see it the other way round.
+  const words = x => { const a = tick24(x.lo), b = tick24(x.hi); return x.night ? `Work <b>${b}</b> to <b>${a}</b>` : `Work <b>${a}</b> to <b>${b}</b>`; };
+  const rest = x => { const a = tick24(x.lo), b = tick24(x.hi); return x.night ? `Home ${a} to ${b}` : x.lo === 0 ? `Home from ${b}` : x.hi === 1440 ? `Home until ${a}` : `Home before ${a} and after ${b}`; };
+  const paint = (box, x) => { box.style.setProperty('--a', x.lo / 14.4 + '%'); box.style.setProperty('--b', x.hi / 14.4 + '%'); box.classList.toggle('nt', x.night); $('.sw1', box).innerHTML = words(x); if ($('.sw2', box)) $('.sw2', box).textContent = rest(x); const L = x.night ? ['Work', 'Home', 'Work'] : ['Home', 'Work', 'Home'], wide = [x.lo, x.hi - x.lo, 1440 - x.hi]; $$('.trk span', box).forEach((e, i) => e.textContent = wide[i] >= (i === 1 ? 300 : 240) ? L[i] : ''); $$('input', box).forEach((n, i) => { n.value = i ? x.hi : x.lo; n.setAttribute('aria-valuetext', tick24(i ? x.hi : x.lo)); }); };
+  const slide = (k, x, name = '') => `<div class="sld" data-k2="${k}"><p>${name ? `<b class="dn">${name}</b>` : ''}<span class="sw1"></span></p>${name ? '' : '<p class="sw2"></p>'}<div class="trk"><span></span><span></span><span></span>${[['leave', x.lo], ['back', x.hi]].map(([n, v]) => `<input type="range" min="0" max="1440" step="30" value="${v}" aria-label="${name} ${n}">`).join('')}</div></div>`;
   const draw = () => {
-    el.innerHTML = `<div class="week">${DAYS.map((n, i) => `<button type="button" data-day="${i}" aria-pressed="${on.has(i)}">${n}</button>`).join('')}</div>${on.size < MIN_DAYS ? `<p class="bad sm" style="margin:10px 0 0;font-weight:600">Pick at least ${MIN_DAYS} days</p>` : on.size < 6 ? `<p class="dim sm" style="margin:10px 0 0">With ${on.size} days, you can get up to ${Math.min(3, Math.ceil(6 / on.size))} jobs a day</p>` : ''}<p class="dim sm" style="margin:16px 0 0">Home on those days</p><div class="seg" style="margin:8px 0 0">${[['all', 'All day'], ['same', 'Set time'], ['each', 'Each day']].map(([k, n]) => `<button type="button" data-h="${k}" aria-pressed="${how === k}">${n}</button>`).join('')}</div>${how === 'same' ? time('s', S) : how === 'each' ? DAYS.map((n, i) => on.has(i) ? `<div class="ed"><b>${n}</b>${time(i, H[i])}</div>` : '').join('') : ''}`;
-    $$('[data-day]', el).forEach(b => b.onclick = () => { const d = +b.dataset.day; on.has(d) ? on.delete(d) : on.add(d); draw(); }); $$('[data-h]', el).forEach(b => b.onclick = () => { how = b.dataset.h; draw(); });
-    $$('[data-t2]', el).forEach(i => i.oninput = () => { const k = i.dataset.t2, h = k === 's' ? S : H[k]; h[i.dataset.e] = i.value; });
+    el.innerHTML = `<div class="week">${DAYS.map((n, i) => `<button type="button" data-day="${i}" aria-pressed="${on.has(i)}">${n}</button>`).join('')}</div>${on.size < MIN_DAYS ? `<p class="bad sm" style="margin:10px 0 0;font-weight:600">Pick at least ${MIN_DAYS} days</p>` : on.size < 6 ? `<p class="dim sm" style="margin:10px 0 0">With ${on.size} days, you can get up to ${Math.min(3, Math.ceil(6 / on.size))} jobs a day</p>` : ''}<p class="dim sm" style="margin:16px 0 0">On those days</p><div class="seg" style="margin:8px 0 0">${[['all', 'At home'], ['same', 'I work'], ['each', 'Varies']].map(([k, n]) => `<button type="button" data-h="${k}" aria-pressed="${how === k}">${n}</button>`).join('')}</div>${how === 'all' ? '' : `<p class="hint">Drag both ends to your work hours</p><div class="slds">${how === 'same' ? slide('s', S) : DAYS.map((n, i) => on.has(i) ? slide(i, H[i], n) : '').join('')}<div class="day0"><span>12 AM</span><span>6 AM</span><span>Noon</span><span>6 PM</span><span>12 AM</span></div></div><button type="button" class="nite" role="checkbox" aria-checked="${(how === 'same' ? S : H.find((_, i) => on.has(i)) || S).night}"><i>${ico('check')}</i>I work nights</button>`}`;
+    $$('[data-day]', el).forEach(b => b.onclick = () => { const d = +b.dataset.day; on.has(d) ? on.delete(d) : on.add(d); draw(); }); $$('[data-h]', el).forEach(b => b.onclick = () => { if (b.dataset.h === 'each' && how === 'same') H.forEach(x => Object.assign(x, S)); how = b.dataset.h; draw(); });
+    $$('.sld', el).forEach(box => { const x = box.dataset.k2 === 's' ? S : H[box.dataset.k2]; paint(box, x);
+      $$('input', box).forEach((n, i) => n.oninput = () => { const v = +n.value; if (i) x.hi = Math.max(v, x.lo + 120); else x.lo = Math.min(v, x.hi - 120); if (!x.night && 1440 - (x.hi - x.lo) < 120) i ? x.hi = x.lo + 1320 : x.lo = x.hi - 1320; paint(box, x); }); });
+    if ($('.nite', el)) $('.nite', el).onclick = e => { const v = e.currentTarget.getAttribute('aria-checked') !== 'true'; for (const x of how === 'same' ? [S] : H) if (x.night !== v) Object.assign(x, v ? { lo: 480, hi: 1260 } : { lo: 540, hi: 1020 }, { night: v }); draw(); };
   };
-  draw(); return () => how === 'all' && on.size === 7 ? null : Object.fromEntries([...on].map(d => [d, how === 'all' ? [...ALLDAY] : how === 'same' ? [...S] : [...H[d]]]));
+  draw(); return () => how === 'all' && on.size === 7 ? null : Object.fromEntries([...on].map(d => [d, how === 'all' ? [...ALLDAY] : save(how === 'same' ? S : H[d])]));
 }
 
 // The admin's view of a roommate: tick the jobs they can get. Each tick saves by itself.
@@ -1143,7 +1152,7 @@ function gate() {
   if (s === 'pick') { welcome(); return true; }
   app.innerHTML = s === 'wait' ? gateBox(`Almost in, ${esc(who(Store.as).name)}`, 'The admin has your request. The app opens by itself once they say yes.', `<p class="dim sm" style="overflow-wrap:anywhere">Signed in as ${esc(Store.email)}</p><div class="btns"><button class="btn soft" id="cx">Change name</button><button class="btn" id="ck">Check again</button></div>`)
     : s === 'no' ? gateBox('You were not let in', `The admin declined ${esc(Store.email)}. If that is a mistake, talk to them.`, (Store.S ? '<div class="btns"><button class="btn" id="cx">Pick your name again</button></div>' : '') + other) : s === 'gone' ? gateBox('You have moved out', 'The admin removed you from this apartment.', other)
-    : s === 'new' ? gateBox('Almost ready', 'The admin is still setting up the apartment. Come back soon.', Store.email ? other : '')
+    : s === 'new' ? gateBox('Almost ready', Store.email ? 'The admin has to sign in first. Come back soon.' : 'If you are the admin, sign in to open the apartment.', Store.email ? other : signBtn('Continue with Google'))
     : gateBox('Jobs, bills and plans for the whole apartment', 'Sign in with Google, then pick your name and your days.', `${isIOS && !standalone() ? `<p class="tipbox">${ico('share')}<span>First tap Share, then <b>Add to Home Screen</b>. Open Dera from there and sign in.</span></p>` : ''}${signBtn('Continue with Google')}`);
   if ($('#gs')) $('#gs').onclick = signIn; if ($('#so')) $('#so').onclick = signOut; if ($('#cx')) $('#cx').onclick = async () => { const as = Store.as; try { Store.take(await call('cancel', {})); hi = as ? { step: 0, id: as } : null; render(); } catch (e) { toast(e.message); } }; if ($('#ck')) $('#ck').onclick = async () => { try { await Store.refresh(); render(); if (Store.st === 'wait') toast('Not yet'); } catch (e) { toast(e.message); } };
   return true;
