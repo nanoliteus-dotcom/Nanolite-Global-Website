@@ -13,6 +13,7 @@ function parts(ms, tz) {
 }
 const dateOf = (ms, tz) => { const p = parts(ms, tz); return `${p.year}-${pad(p.month)}-${pad(p.day)}`; };
 const addDays = (d, n) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+const addMonths = (d, n) => { const m = +d.slice(5, 7) - 1 + n, y = +d.slice(0, 4) + Math.floor(m / 12); return `${y}-${pad(((m % 12) + 12) % 12 + 1)}${d.slice(7)}`; };
 const weekday = d => new Date(d + 'T12:00:00Z').getUTCDay();
 function at(date, minute, tz) {
   const want = Date.parse(date + 'T00:00:00Z') + minute * MIN;
@@ -222,9 +223,24 @@ function release(S, id, fromDate, now, rnd, onlyIfBusy) {
   }
 }
 
+/* ---------- bills that repeat ---------- */
+// A separate group and a separate balance. A bill with a fixed amount adds itself on its day. One that changes waits for the amount.
+const billGroup = S => S.members.filter(m => m.bills && !m.gone).map(m => m.id);
+function postBill(S, b, date, cents, now) {
+  const group = billGroup(S), who = b.who.filter(id => group.includes(id)); if (!group.includes(b.payer) || !who.some(id => id !== b.payer)) return false;
+  S.exps.push({ id: 'b' + b.id + date, at: Math.min(now, at(date, 540, S.settings.tz)), made: now, by: b.payer, desc: b.name, cents, paidBy: b.payer, split: share(cents, Object.fromEntries(who.map(id => [id, 1]))), mode: 'equal', photo: null, bill: true, rep: b.id }); return true;
+}
+function runBills(S, today, now) {
+  for (const b of S.bills) for (let i = 0; i < 24 && b.next <= today; i++) { if (b.cents) postBill(S, b, b.next, b.cents, now); else (b.wait ||= []).push(b.next); b.last = b.next; b.next = addMonths(b.next, b.every); }
+}
+
 /* ---------- the clock: call before reading or changing anything ---------- */
 function tick(S, now, rnd = Math.random) {
   const tz = S.settings.tz, today = dateOf(now, tz);
+  for (const k of ['bills', 'swaps', 'shop', 'meals']) S[k] ||= []; // added after the first version
+  S.shop = S.shop.filter(x => x.date >= addDays(today, -1)); S.meals = S.meals.filter(x => x.id >= addDays(today, -1)); runBills(S, today, now);
+  for (const w of S.swaps) if (w.st === 'open' && [w.mine, w.theirs].some(id => S.tasks.find(t => t.id === id)?.st !== 'todo')) w.st = 'expired';
+  S.swaps = S.swaps.filter(w => w.at > now - 60 * DAY);
   for (const m of S.members) if (m.away?.until && today >= m.away.until) { m.away = null; m.since = today; }
   const month = today.slice(0, 7);
   const nextMonth = addDays(month + '-28', 5).slice(0, 7);
@@ -263,6 +279,8 @@ function bestTime(S, date) {
 // The suggestion with the most votes is the plan. A tie goes to the one suggested first.
 const topIdea = o => [...(o.ideas || [])].sort((a, b) => b.votes.length - a.votes.length)[0];
 const dayOf = o => topIdea(o)?.day || o.id; // people can suggest another date than the usual one
+// Tonight's dinner page. With `make`, starts one when nobody has yet.
+function mealOf(S, now, make) { const id = dateOf(now, S.settings.tz); let o = S.meals.find(x => x.id === id); if (!o) { o = { id, ideas: [], going: {} }; if (make) S.meals.push(o); } return o; }
 const planOf = o => topIdea(o)?.text || '', payOf = o => topIdea(o)?.pay || 'split';
 
 /* ---------- everything a person can do ---------- */
@@ -280,6 +298,8 @@ function addFine(S, t, by, photo, now) {
 // Dinner is different: no second chance, an automatic fine at the deadline, and from 8 PM whoever cooks instead gets the money.
 const isCook = (S, t) => S.jobs.find(j => j.id === t.jobId)?.cook === true, COOK_FROM = 1200;
 const canCook = (S, t, me, now) => !!t && isCook(S, t) && !!t.who && t.who !== me && ['todo', 'missed'].includes(t.st) && now >= at(t.date, COOK_FROM, S.settings.tz) && now < t.due + LATE_WINDOW;
+// Both jobs still open, not paid for, and each person is allowed to do the other's job.
+const canSwap = (S, x, y, me, now) => { if (!x || !y || x.who !== me || !y.who || y.who === me) return false; const ok = (t, id) => { const m = member(S, id), j = S.jobs.find(j => j.id === t.jobId); return m && j && !m.gone && !isAway(m, t.date) && canDo(m, j); }; return [x, y].every(t => t.st === 'todo' && now < t.due && !t.pay && !t.chance) && ok(x, y.who) && ok(y, me); };
 const canAsk = (S, t, me, now) => !!t && !isCook(S, t) && t.who === me && !t.chance && ['todo', 'missed'].includes(t.st) && now >= t.start && now < t.due + REPORT_WINDOW && !S.chances.some(c => c.taskId === t.id);
 // Three yeses are enough, even if someone says no. People with a lighter load are not asked.
 const YES = 3, yesNeed = (S, c, now) => Math.min(YES, voters(S, c, now).length);
@@ -354,6 +374,40 @@ const ACTIONS = {
     const to = person(S, a.to); need(to.id !== me.id && !isAway(to, t.date), 'Pick someone who is home'); need(canDo(to, find(S.jobs, t.jobId)), `${to.name} does not do this job`);
     S.handoffs.push({ id: uid(), taskId: t.id, from: me.id, to: to.id, cents: S.settings.fine, accepted: false, approved: me.admin, st: 'open', at: now });
   },
+  // Two people trade jobs, for free. The other person only has to say yes.
+  swap(S, me, a, now) {
+    const x = find(S.tasks, a.mine), y = find(S.tasks, a.theirs); need(canSwap(S, x, y, me.id, now), 'These two jobs cannot be swapped');
+    need(!S.swaps.some(w => w.st === 'open' && w.mine === x.id), 'You already asked someone'); need(!S.handoffs.some(h => h.taskId === x.id && h.st === 'open'), 'You already asked someone');
+    S.swaps.push({ id: uid(), mine: x.id, theirs: y.id, from: me.id, to: y.who, st: 'open', at: now });
+  },
+  swapAnswer(S, me, a, now) {
+    const w = find(S.swaps, a.id); need(w.st === 'open' && w.to === me.id, 'This request is closed'); w.end = now; if (!a.yes) { w.st = 'no'; return; }
+    const x = find(S.tasks, w.mine), y = find(S.tasks, w.theirs); need(x.who === w.from && canSwap(S, x, y, w.from, now) && y.who === me.id, 'These jobs have changed');
+    give(S, x, w.to); give(S, y, w.from); for (const [t, o] of [[x, y], [y, x]]) { t.set = true; if (jobsOn(S, t.who, t.date, t).length) t.double = true; else delete t.double; }
+    w.st = 'yes'; for (const o of S.swaps) if (o !== w && o.st === 'open' && [o.mine, o.theirs].some(k => k === x.id || k === y.id)) o.st = 'expired';
+  },
+  swapCancel(S, me, a) { const w = find(S.swaps, a.id); need(w.st === 'open' && w.from === me.id, 'This request is closed'); w.st = 'no'; },
+  // Bills: only for the people the admin picked.
+  billPeople(S, me, a) { admin(me); need(Array.isArray(a.list) && a.list.length !== 1, 'Pick at least 2 people'); const L = a.list.map(id => person(S, id).id); for (const m of S.members) if (L.includes(m.id)) m.bills = true; else delete m.bills; },
+  bill(S, me, a, now) {
+    const G = billGroup(S); need(me.bills, 'You are not in the bills group'); const who = [...new Set(Array.isArray(a.who) ? a.who : [])]; need(who.every(id => G.includes(id)) && G.includes(a.payer), 'Only people in the bills group'); need(who.some(id => id !== a.payer), 'Include someone besides the payer');
+    need(!a.cents || isCents(a.cents), 'Enter an amount'); need(Number.isInteger(a.day) && a.day >= 1 && a.day <= 28, 'Pick a day from 1 to 28'); need([1, 2, 3, 6, 12].includes(a.every), 'Pick how often');
+    const rec = { name: text(a.name, 40, 'Name the bill'), cents: a.cents || 0, day: a.day, every: a.every, payer: a.payer, who }, today = dateOf(now, S.settings.tz), old = a.id && find(S.bills, a.id);
+    let next = today.slice(0, 8) + pad(a.day); if (next < today) next = addMonths(next, 1); if (old) { if (old.day === a.day && old.every === a.every) next = old.next; else if (old.last && next.slice(0, 7) <= old.last.slice(0, 7)) next = addMonths(next, 1); }
+    if (old) { Object.assign(old, rec, { next }); if (rec.cents) delete old.wait; } else S.bills.push({ id: uid(), ...rec, next, by: me.id });
+  },
+  delBill(S, me, a) { need(me.bills, 'You are not in the bills group'); find(S.bills, a.id); S.bills = S.bills.filter(b => b.id !== a.id); },
+  billAmount(S, me, a, now) { const b = find(S.bills, a.id); need(me.bills, 'You are not in the bills group'); need(b.wait?.length, 'Already added'); need(isCents(a.cents), 'Enter an amount'); need(postBill(S, b, b.wait[0], a.cents, now), 'Check who shares this bill'); b.wait.shift(); if (!b.wait.length) delete b.wait; },
+  // Shopping list: a clean page every day.
+  shopAdd(S, me, a, now) { const date = dateOf(now, S.settings.tz), L = S.shop.filter(x => x.date === date); need(L.length < 60, 'The list is full'); const t = text(a.text, 40, 'What do we need?'); need(!L.some(x => !x.done && x.text.toLowerCase() === t.toLowerCase()), 'Already on the list'); S.shop.push({ id: uid(), text: t, by: me.id, at: now, date }); },
+  shopDone(S, me, a, now) { const x = find(S.shop, a.id); if (x.done) delete x.done; else x.done = { by: me.id, at: now }; },
+  shopDel(S, me, a) { const x = find(S.shop, a.id); need(x.by === me.id || me.admin, 'Only who added it can remove it'); S.shop = S.shop.filter(y => y !== x); },
+  shopAgain(S, me, a, now) { const date = dateOf(now, S.settings.tz); for (const x of S.shop.filter(x => x.date < date && !x.done)) if (!S.shop.some(y => y.date === date && y.text.toLowerCase() === x.text.toLowerCase())) { x.date = date; } },
+  // Tonight's dinner: suggest, vote, and say if you are eating.
+  mealAdd(S, me, a, now) { const o = mealOf(S, now, true), t = text(a.text, 40, 'What should we eat?'); need(o.ideas.length < 3, 'Three ideas is the limit. Vote for one.'); need(!o.ideas.some(i => i.text.toLowerCase() === t.toLowerCase()), 'Someone already suggested that'); for (const i of o.ideas) i.votes = i.votes.filter(v => v !== me.id); o.ideas.push({ id: uid(), by: me.id, text: t, votes: [me.id] }); o.going[me.id] = true; },
+  mealVote(S, me, a, now) { const o = mealOf(S, now, true), i = find(o.ideas, a.idea), had = i.votes.includes(me.id); for (const x of o.ideas) x.votes = x.votes.filter(v => v !== me.id); if (!had) { i.votes.push(me.id); o.going[me.id] = true; } },
+  mealDel(S, me, a, now) { const o = mealOf(S, now, true), i = find(o.ideas, a.idea); need(i.by === me.id || me.admin, 'Not your idea'); o.ideas = o.ideas.filter(x => x !== i); },
+  mealIn(S, me, a, now) { mealOf(S, now, true).going[me.id] = !!a.yes; },
   askChance(S, me, a, now) {
     const t = find(S.tasks, a.id); need(canAsk(S, t, me.id, now), 'You can only ask once, within 2 days'); const c = { id: uid(), taskId: t.id, by: me.id, note: String(a.note || '').trim().slice(0, 80), at: now, yes: [], st: 'open' };
     need(voters(S, c, now).length, 'Nobody else is home to approve'); S.chances.push(c);
@@ -376,14 +430,14 @@ const ACTIONS = {
     need(sum === a.cents, 'The shares do not add up to the total'); need(Object.keys(split).some(k => k !== a.paidBy), 'Include someone besides the payer');
     const rec = { desc, cents: a.cents, paidBy: a.paidBy, split, mode: String(a.mode || 'equal').slice(0, 10), photo: a.photo || null };
     if (a.id) { const e = find(S.exps, a.id); need(inExp(e, me.id) && !e.sys && !e.del, 'Only people in this expense can change it'); const before = people(e), was = { cents: e.cents, desc: e.desc }; Object.assign(e, rec, { editedAt: now }); note(e, me, 'edit', now, [...before, ...people(e)], was); if (dateOf(e.at, S.settings.tz) !== day) e.at = day === today ? now : at(day, 720, S.settings.tz); }
-    else S.exps.push({ id: uid(), at: day === today ? now : at(day, 720, S.settings.tz), made: now, by: me.id, ...rec });
+    else { if (a.bill) { const G = billGroup(S); need([me.id, a.paidBy, ...Object.keys(split)].every(id => G.includes(id)), 'Only people in the bills group'); rec.bill = true; } S.exps.push({ id: uid(), at: day === today ? now : at(day, 720, S.settings.tz), made: now, by: me.id, ...rec }); }
   },
   delExpense(S, me, a, now) { const e = find(S.exps, a.id); need(inExp(e, me.id) && !e.sys && !e.del, 'Only people in this expense can delete it'); e.del = true; note(e, me, 'del', now, people(e)); },
   backExpense(S, me, a, now) { const e = find(S.exps, a.id); need(inExp(e, me.id) && !e.sys && e.del, 'This expense is not deleted'); delete e.del; note(e, me, 'back', now, people(e)); },
   settle(S, me, a, now) {
     need(isCents(a.cents), 'Enter an amount'); person(S, a.from, true); person(S, a.to, true);
     need(a.from !== a.to && [a.from, a.to].includes(me.id), 'You can only record your own payments');
-    S.pays.push({ id: uid(), at: now, by: me.id, from: a.from, to: a.to, cents: a.cents });
+    S.pays.push({ id: uid(), at: now, by: me.id, from: a.from, to: a.to, cents: a.cents, ...(a.bill && person(S, a.from, true).bills && person(S, a.to, true).bills ? { bill: true } : {}) });
   },
   editPay(S, me, a, now) { const p = find(S.pays, a.id); need(inPay(p, me.id) && !p.del, 'This is not your payment'); need(isCents(a.cents), 'Enter an amount'); const was = { cents: p.cents }; p.cents = a.cents; note(p, me, 'edit', now, [p.from, p.to], was); },
   delPay(S, me, a, now) { const p = find(S.pays, a.id); need(inPay(p, me.id) && !p.del, 'This is not your payment'); p.del = true; note(p, me, 'del', now, [p.from, p.to]); },
@@ -512,20 +566,21 @@ function viewOf(S, id) {
     handoffs: S.handoffs.filter(h => adm || h.from === id || h.to === id),
     tasks: S.tasks.map(t => { if (!t.pay || adm || t.who === id || t.pay.from === id) return t; const { pay, expId, ...o } = t; return o; }),
     fines: S.fines.filter(f => !f.rent || mine(f)), rents: S.rents.filter(mine), rentPays: S.rentPays.filter(mine),
+    bills: me.bills || adm ? S.bills : [], swaps: S.swaps.filter(w => w.from === id || w.to === id),
     exps: S.exps.filter(e => inExp(e, id)), pays: S.pays.filter(p => inPay(p, id)),
   };
 }
 
 /* ---------- money ---------- */
 // What each person owes `me` (negative: I owe them), in cents.
-function balances(S, me) {
+function balances(S, me, bill = false) {
   const b = {}; const add = (k, v) => { b[k] = (b[k] || 0) + v; };
-  for (const e of S.exps) if (!e.del) for (const [k, v] of Object.entries(e.split)) {
+  for (const e of S.exps) if (!e.del && !!e.bill === bill) for (const [k, v] of Object.entries(e.split)) {
     if (k === e.paidBy) continue;
     if (e.paidBy === me) add(k, v); else if (k === me) add(e.paidBy, -v);
   }
-  for (const f of S.fines) if (f.st === 'on') for (const [k, v] of Object.entries(f.shares || {})) { if (f.who === me) add(k, -v); else if (k === me) add(f.who, v); }
-  for (const p of S.pays) if (!p.del) { if (p.from === me) add(p.to, p.cents); else if (p.to === me) add(p.from, -p.cents); }
+  if (!bill) for (const f of S.fines) if (f.st === 'on') for (const [k, v] of Object.entries(f.shares || {})) { if (f.who === me) add(k, -v); else if (k === me) add(f.who, v); }
+  for (const p of S.pays) if (!p.del && !!p.bill === bill) { if (p.from === me) add(p.to, p.cents); else if (p.to === me) add(p.from, -p.cents); }
   return b;
 }
 const RENT_LAST = '10';
@@ -544,6 +599,12 @@ function share(cents, weights) {
   for (let i = 0; left > 0; i = (i + 1) % ids.length) { out[ids[i]]++; left--; }
   return out;
 }
+// One person's month, from what only they can see.
+function monthOf(S, id, month) {
+  const tz = S.settings.tz, inM = ms => dateOf(ms, tz).startsWith(month), sum = (L, f) => L.reduce((n, x) => n + f(x), 0), E = S.exps.filter(e => !e.del && !e.sys && inM(e.at) && (e.split[id] || e.paidBy === id)), part = b => { const L = E.filter(e => !!e.bill === b); return { n: L.length, total: sum(L, e => e.cents), share: sum(L, e => e.split[id] || 0), paid: sum(L.filter(e => e.paidBy === id), e => e.cents) }; };
+  const F = S.fines.filter(f => f.st === 'on' && inM(f.at)), T = S.tasks.filter(t => t.who === id && t.date.startsWith(month)), done = T.filter(t => t.st === 'done');
+  return { food: part(false), bills: part(true), fined: sum(F.filter(f => f.who === id), f => f.cents), got: sum(F, f => f.shares?.[id] || 0), rent: sum(S.rentPays.filter(p => p.who === id && inM(p.at)), p => p.cents), done: done.length, missed: T.filter(t => t.st === 'missed').length, mins: sum(done, t => effort(S, t)), jobs: T.length > 0 };
+}
 /* ---------- notifications ---------- */
 // Everything a person should be told, worked out from the data. The phone alerts will send exactly these.
 function notices(S, id, now) {
@@ -561,6 +622,14 @@ function notices(S, id, now) {
     if (t.dispute) add(t.id + 'q', t.dispute.at, `${t.name} was reported`, `${name(t.dispute.by)} says it is not done. The admin will decide.`, 'today', t.icon);
   }
   for (const h of S.handoffs) { const t = S.tasks.find(x => x.id === h.taskId); if (h.st !== 'open' || !t) continue; if (h.to === id && !h.accepted) add(h.id, h.at, `${name(h.from)} will pay you ${usd(h.cents)}`, `To do ${t.name.toLowerCase()} by ${clock(t.due)}`, 'today', t.icon); else if (m.admin && !h.approved) add(h.id + 'a', h.at, 'Approve a handoff', `${t.name}: ${name(h.from)} to ${name(h.to)}`, 'today', t.icon); }
+  for (const w of S.swaps || []) { const x = S.tasks.find(t => t.id === w.mine), y = S.tasks.find(t => t.id === w.theirs); if (!x || !y) continue;
+    if (w.to === id && w.st === 'open') add(w.id, w.at, `${name(w.from)} wants to swap jobs`, `You do ${x.name.toLowerCase()}, they do ${y.name.toLowerCase()}`, 'today', x.icon); if (w.from === id && w.st === 'yes') add(w.id + 'y', w.end, `${name(w.to)} swapped with you`, `You now have ${y.name.toLowerCase()}`, 'today', y.icon); if (w.from === id && w.st === 'no' && w.end) add(w.id + 'n', w.end, `${name(w.to)} said no to the swap`, `You still have ${x.name.toLowerCase()}`, 'today', x.icon); }
+  if (m.bills) for (const b of S.bills || []) { if (b.payer !== id) continue; const eve = at(addDays(b.next, -1), 600, tz); add(b.id + b.next + 'e', eve, `${b.name} is due tomorrow`, b.cents ? `${usd(b.cents)}, it gets split by itself` : 'You will be asked for the amount', 'money', 'money'); for (const d of b.wait || []) add(b.id + d + 'w', at(d, 600, tz), `Add the ${b.name.toLowerCase()} amount`, 'So it can be split', 'money', 'money'); }
+  for (const e of S.exps) if (e.rep && !e.del && e.paidBy === id) add(e.id + 'p', e.made, `${e.desc} was split`, `${usd(e.cents)}, you get ${usd(e.cents - (e.split[id] || 0))} back`, 'money', 'money');
+  { const mine = icon => S.tasks.find(t => t.date === today && t.who === id && t.icon === icon && t.st === 'todo'), L = (S.shop || []).filter(x => x.date === today && !x.done && x.by !== id), o = mealOf({ meals: [], ...S }, now), n = Object.values(o.going).filter(Boolean).length;
+    if (mine('shopping-cart') && L.length) add('sl' + today, Math.max(L[0].at, at(today, 420, tz)), 'The shopping list has items', L.slice(0, 3).map(x => x.text).join(', ') + (L.length > 3 ? ` and ${L.length - 3} more` : ''), 'house', 'shopping-cart');
+    if (mine('cooking-pot') && (o.ideas.length || n)) add('ml' + today, at(today, 900, tz), planOf(o) ? `Tonight: ${planOf(o)}` : 'Dinner tonight', `${n} eating so far`, 'house', 'cooking-pot'); }
+  { const last = addMonths(today.slice(0, 7) + '-01', -1).slice(0, 7), M = monthOf(S, id, last); if (M.food.n || M.bills.n || M.jobs || M.rent) add('sum' + last, at(today.slice(0, 7) + '-01', 600, tz), `Your ${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][+last.slice(5) - 1]} summary`, 'Spending, jobs and fines for the month', 'money', 'money'); }
   for (const c of S.chances) { const t = S.tasks.find(x => x.id === c.taskId); if (!t) continue; const low = t.name.toLowerCase();
     if (c.st === 'open' && c.by !== id && !c.yes.includes(id) && !c.nos?.includes(id) && voters(S, c, now).includes(id)) add(c.id, c.at, `${name(c.by)} asks for another chance`, `For ${low}. ${yesNeed(S, c, now)} yeses are enough.`, 'today', t.icon);
     // Every yes is told to the person who asked and to everyone voting.
@@ -582,4 +651,4 @@ function notices(S, id, now) {
   for (const o of S.outings) if (planOf(o) && !m.noOut && !isAway(m, dayOf(o)) && o.going[id] !== false && dayOf(o) <= today) add('o' + o.id, at(dayOf(o), 600, tz), `Hangout today: ${planOf(o)}`, `Around ${clock(at(dayOf(o), bestTime(S, dayOf(o)).h * 60, tz))}`, 'house', 'money');
   return out.sort((a, b) => b.at - a.at);
 }
-export { canCook, isCook, yesNeed, dayOf, newState, viewOf, inExp, inPay, canAsk, voters, nextRun, perDay, RULES, notices, rentLeft, MIN_DAYS, MAX_WEEK, daily, canDo, homeSpans, jobDay, toFree, ALLDAY, fundOf, bestTime, planOf, payOf, topIdea, isNight, loadOf, effort, rentOf, runsOn, fineShares, tick, act, balances, share, freeStretch, eligible, isAway, canFinish, canReport, dateOf, addDays, weekday, at, parts, mins, MIN, HOUR, DAY };
+export { addMonths, billGroup, monthOf, mealOf, canSwap, canCook, isCook, yesNeed, dayOf, newState, viewOf, inExp, inPay, canAsk, voters, nextRun, perDay, RULES, notices, rentLeft, MIN_DAYS, MAX_WEEK, daily, canDo, homeSpans, jobDay, toFree, ALLDAY, fundOf, bestTime, planOf, payOf, topIdea, isNight, loadOf, effort, rentOf, runsOn, fineShares, tick, act, balances, share, freeStretch, eligible, isAway, canFinish, canReport, dateOf, addDays, weekday, at, parts, mins, MIN, HOUR, DAY };
