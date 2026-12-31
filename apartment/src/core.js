@@ -305,8 +305,10 @@ function addFine(S, t, by, photo, now) {
 // Another chance: one per job, for a job that is due today, missed or fined in the last 2 days.
 // Dinner is different: no second chance, an automatic fine at the deadline, and from 8 PM whoever cooks instead gets the money.
 const isCook = (S, t) => S.jobs.find(j => j.id === t.jobId)?.cook === true, COOK_FROM = 1200;
-const canCook = (S, t, me, now) => !!t && isCook(S, t) && !!t.who && t.who !== me && ['todo', 'missed'].includes(t.st) && now >= at(t.date, COOK_FROM, S.settings.tz) && now < t.due + LATE_WINDOW;
+const canCook = (S, t, me, now) => !!t && isCook(S, t) && !!t.who && t.who !== me && ['todo', 'missed'].includes(t.st) && now >= (t.more ? t.due : at(t.date, COOK_FROM, S.settings.tz)) && now < t.due + LATE_WINDOW;
 // Both jobs still open, not paid for, and each person is allowed to do the other's job.
+// The admin can move the deadline of an open or missed job, up to the end of tomorrow. A job finished late can be counted as on time.
+const canExtend = (t, now) => !!t.who && now >= t.start && now < t.due + 3 * DAY && (['todo', 'missed'].includes(t.st) || (t.st === 'done' && !!t.late && !t.dispute));
 const canSwap = (S, x, y, me, now) => { if (!x || !y || x.who !== me || !y.who || y.who === me) return false; const ok = (t, id) => { const m = member(S, id), j = S.jobs.find(j => j.id === t.jobId); return m && j && !m.gone && !isAway(m, t.date) && canDo(m, j); }; return [x, y].every(t => t.st === 'todo' && now < t.due && !t.pay && !t.chance) && ok(x, y.who) && ok(y, me); };
 const canAsk = (S, t, me, now) => !!t && !isCook(S, t) && t.who === me && !t.chance && ['todo', 'missed'].includes(t.st) && now >= t.start && now < t.due + REPORT_WINDOW && !S.chances.some(c => c.taskId === t.id);
 // Three yeses are enough, even if someone says no. People with a lighter load are not asked.
@@ -541,6 +543,13 @@ const ACTIONS = {
     if (j.skip) j.skip = j.skip.filter(d => d !== a.date); delete j.carry; delete j.wait; const start = at(a.date, mins(j.from), tz);
     const t = { id: uid(), date: a.date, jobId: j.id, name: j.name, detail: j.detail, icon: j.icon, mins: j.mins, monthly: j.monthly || 0, who: null, start, due, st: 'todo' }; S.tasks.push(t); give(S, t, to.id); t.set = true;
   },
+  extend(S, me, a, now) {
+    admin(me); const t = find(S.tasks, a.id), tz = S.settings.tz; need(canExtend(t, now), 'This job cannot get more time');
+    if (t.st === 'done') { t.late = false; return; }
+    const due = +a.due; need(due > now && due > t.due && due <= at(addDays(dateOf(now, tz), 1), 1439, tz), 'Pick a later time, up to tomorrow night');
+    const f = S.fines.find(f => f.id === t.fineId); if (f?.st === 'on') f.st = 'waived'; for (const c of S.chances) if (c.taskId === t.id && c.st === 'open') { c.st = 'expired'; c.end = now; }
+    delete t.fineId; delete t.dispute; Object.assign(t, { st: 'todo', due, more: { at: now, free: f?.st === 'waived' } });
+  },
   dropTask(S, me, a, now) {
     admin(me); const t = find(S.tasks, a.id), j = find(S.jobs, t.jobId), today = dateOf(now, S.settings.tz); need(t.st === 'todo' && now < t.due, 'This job is already closed'); need(!t.pay && !t.chance, 'This one was already promised to someone');
     j.skip = [...(j.skip || []).filter(d => d >= today), t.date]; delete j.carry; delete j.wait; S.tasks = S.tasks.filter(x => x !== t); const L = jobsOn(S, t.who, t.date); if (L.length === 1) delete L[0].double;
@@ -639,7 +648,8 @@ function notices(S, id, now) {
 { // the rest of the day's reminders are gathered per day, below
       const D = dateOf(t.due, tz), late = D !== t.date, first = late ? at(D, Math.max(from, 540), tz) : go, early = at(D, Math.max(from, 540), tz); (days[D] ||= []).push({ t, first, from: first - early >= 2 * HOUR ? early : first, own: !late });
     }
-    if (open(t.due) && !isCook(S, t)) add(t.id + 'd', t.due, `You missed ${low}`, `Do it now, or a roommate can report it for ${usd(S.settings.fine)}`, 'today', t.icon);
+    if (open(t.due) && !isCook(S, t)) add(t.id + 'd' + (t.more ? t.due / MIN : ''), t.due, `You missed ${low}`, `Do it now, or a roommate can report it for ${usd(S.settings.fine)}`, 'today', t.icon);
+    if (t.more && !m.admin) add(t.id + 'm' + t.more.at / MIN, t.more.at, `You got more time: ${low}`, `Finish it by ${dateOf(t.due, tz) === dateOf(t.more.at, tz) ? 'today' : 'tomorrow'}, ${by}${t.more.free ? '. The fine is waived.' : ''}`, 'today', t.icon);
     if (t.dispute) add(t.id + 'q', t.dispute.at, `${t.name} was reported`, `${name(t.dispute.by)} says it is not done. The admin will decide.`, 'today', t.icon);
   }
   // Three or four reminders on the day a job is due, until it is done. Two jobs share them, so nobody gets everything twice.
@@ -683,4 +693,4 @@ const max = L.length > 1 ? 5 : 4;
   for (const o of S.outings) if (planOf(o) && !m.noOut && !isAway(m, dayOf(o)) && o.going[id] !== false && dayOf(o) <= today) add('o' + o.id, at(dayOf(o), 600, tz), `Hangout today: ${planOf(o)}`, `Around ${clock(at(dayOf(o), bestTime(S, dayOf(o)).h * 60, tz))}`, 'house', 'money');
   return out.sort((a, b) => b.at - a.at);
 }
-export { addMonths, billGroup, monthOf, mealOf, canSwap, canCook, isCook, yesNeed, dayOf, newState, viewOf, inExp, inPay, canAsk, voters, nextRun, perDay, RULES, notices, rentLeft, MIN_DAYS, MAX_WEEK, daily, canDo, homeSpans, jobDay, toFree, ALLDAY, fundOf, bestTime, planOf, payOf, topIdea, isNight, loadOf, effort, rentOf, runsOn, fineShares, tick, act, balances, share, freeStretch, eligible, isAway, canFinish, canReport, dateOf, addDays, weekday, at, parts, mins, MIN, HOUR, DAY };
+export { addMonths, billGroup, monthOf, mealOf, canSwap, canExtend, canCook, isCook, yesNeed, dayOf, newState, viewOf, inExp, inPay, canAsk, voters, nextRun, perDay, RULES, notices, rentLeft, MIN_DAYS, MAX_WEEK, daily, canDo, homeSpans, jobDay, toFree, ALLDAY, fundOf, bestTime, planOf, payOf, topIdea, isNight, loadOf, effort, rentOf, runsOn, fineShares, tick, act, balances, share, freeStretch, eligible, isAway, canFinish, canReport, dateOf, addDays, weekday, at, parts, mins, MIN, HOUR, DAY };
