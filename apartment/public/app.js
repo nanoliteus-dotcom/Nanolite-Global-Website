@@ -31,7 +31,7 @@ const JOBS = [
   ['Morning dishes', 'Sink and drying rack empty for the day', 'utensils', 'alt2', '00:00', '12:00', 20, true, { maybe: true }],
   ['Morning setup', 'Living room and kitchen in order, nothing lying around', 'sun', [0,1,2,3,4,5,6], '00:00', '12:00', 30, true],
   ['Sweeping', 'Living room, kitchen and hallway floors', 'brush', [0,1,2,3,4,5,6], '00:00', '23:59', 30, true],
-  ['Mopping', 'Living room, kitchen and hallway floors', 'droplets', [0,1,2,3,4,5,6], '00:00', '23:59', 30, true],
+  ['Mopping', 'Living room, kitchen and hallway floors', 'droplets', 'alt', '00:00', '23:59', 30, true],
   ['Main bathroom', 'Toilet, sink, shower, mirror and floor', 'shower-head', 1, '00:00', '23:59', 45, true, { twice: true }],
   ['Groceries', 'Buy what is low before cooking. Already stocked? Photo that.', 'shopping-cart', [0,1,2,3,4,5,6], '00:00', '23:59', 45, true, { near: '12:00' }],
   ['Cooking', 'Cook dinner for the apartment', 'cooking-pot', [0,1,2,3,4,5,6], '00:00', '23:59', 60, true, { near: '15:00', cook: true }],
@@ -46,10 +46,11 @@ const RULES = ['Wash your dishes after eating', 'Clean up after yourself', 'Clea
 // Who lives there is passed in, never written in this file. seed: { name, start: 'YYYY-MM-DD', people: [{ name, room, admin, rent, light, noOut, noBuy, can: [job icons] }] }
 function newState(seed) {
   const jobs = JOBS.map(([name, detail, icon, days, from, to, m, on, more], i) => ({ ...more, id: 'j' + (i + 1), name, detail, icon, days: Array.isArray(days) ? days : [], monthly: +days > 0 ? days : 0, alt: days === 'alt' ? 1 : days === 'alt2' ? 2 : 0, from, to, mins: m, on }));
+  for (const j of jobs) if (seed.week?.[j.icon]) { j.alt = 0; j.days = seed.week[j.icon]; } // other weekdays than the usual ones
   if (seed.deep) for (const j of jobs) if (j.monthly) { j.start = seed.deep; if (!j.twice) for (let d = seed.start || seed.deep; d < seed.deep; d = addDays(d, 1)) if (runsOn({ ...j, start: null }, d)) j.once = addDays(seed.deep, 3); }
   return {
     v: 7,
-    settings: { name: seed.name, address: '', tz: 'America/New_York', fine: 2000, messTo: 'reporter', bedtime: '23:00', outDays: [6], rev: 2, ...(seed.start ? { start: seed.start } : {}) },
+    settings: { name: seed.name, address: '', tz: 'America/New_York', fine: 2000, messTo: 'reporter', bedtime: '23:00', outDays: [6], rev: 3, ...(seed.start ? { start: seed.start } : {}) },
     members: seed.people.map((p, i) => ({ id: 'm' + (i + 1), name: p.name, room: p.room, admin: !!p.admin, color: i, free: null, away: p.away ? { until: p.away } : null, ready: false, rent: p.rent || 0, ...(p.light ? { light: true } : {}), ...(p.noOut ? { noOut: true } : {}), ...(p.noBuy ? { noBuy: true } : {}), ...(p.can ? { can: jobs.filter(j => p.can.includes(j.icon)).map(j => j.id) } : {}) })),
     jobs, tasks: [], handoffs: [], fines: [], messes: [], chances: [], rents: [], rentPays: [], outings: [], fund: [], exps: [], pays: [],
   };
@@ -167,6 +168,8 @@ function placeSecond(S, t, date, now, rnd, must, often = 1) {
 }
 // Everyday jobs are musts: they are filled first and never skipped.
 const daily = j => !j.alt && !j.monthly && j.days.length === 7;
+// Jobs with set weekdays happen on those days too, they do not slide to the next one.
+const fixed = j => !j.alt && !j.monthly && j.days.length > 0;
 function fill(S, date, now, rnd) {
   if (S.settings.start && date < S.settings.start) return; // the first day jobs are given out
   const tz = S.settings.tz, tomorrow = date > dateOf(now, tz);
@@ -181,7 +184,7 @@ function fill(S, date, now, rnd) {
   // Someone came back or freed up: give them a job for tomorrow that nobody had.
   for (const t of S.tasks) if (t.date === date && t.st === 'todo' && !t.who) place(S, t, date, now, rnd, tomorrow) || placeSecond(S, t, date, now, rnd, true) || force(S, t, date, now, rnd);
     for (const j of todo.map(j => [j.monthly ? -1 : daily(j) ? 0 : j.first ? .5 : j.maybe ? 2 : 1, -j.mins + rnd() * 10, j]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2])) {
-    const must = daily(j), t = { id: uid(), date, jobId: j.id, name: j.name, detail: j.detail, icon: j.icon, mins: j.mins, monthly: j.monthly || 0, who: null, start: at(date, mins(j.from), tz), due: at(date, mins(j.to), tz), st: 'todo' };
+    const must = fixed(j), t = { id: uid(), date, jobId: j.id, name: j.name, detail: j.detail, icon: j.icon, mins: j.mins, monthly: j.monthly || 0, who: null, start: at(date, mins(j.from), tz), due: at(date, mins(j.to), tz), st: 'todo' };
     S.tasks.push(t);
     // Anything that is not a must only takes a whole turn when the week has turns to spare.
     const room = must || j.monthly || (extras() < Math.max(0, spare) && extras(addDays(date, -1)) < 1);
@@ -221,7 +224,7 @@ function release(S, id, fromDate, now, rnd, onlyIfBusy) {
     const job = S.jobs.find(j => j.id === t.jobId);
     if (onlyIfBusy && eligible(S, job, t.date, now).some(m => m.id === id)) continue;
     t.who = null; delete t.pay; delete t.moved; delete t.set;
-    delete t.double; if (!place(S, t, t.date, now, rnd, t.date > today) && !placeSecond(S, t, t.date, now, rnd, daily(job)) && !(daily(job) && force(S, t, t.date, now, rnd)) && !daily(job)) { S.tasks = S.tasks.filter(x => x !== t); job.carry = true; }
+    delete t.double; if (!place(S, t, t.date, now, rnd, t.date > today) && !placeSecond(S, t, t.date, now, rnd, fixed(job)) && !(fixed(job) && force(S, t, t.date, now, rnd)) && !fixed(job)) { S.tasks = S.tasks.filter(x => x !== t); job.carry = true; }
   }
 }
 
@@ -240,9 +243,10 @@ function runBills(S, today, now) {
 function tick(S, now, rnd = Math.random) {
   const tz = S.settings.tz, today = dateOf(now, tz);
   for (const k of ['bills', 'swaps', 'shop', 'meals']) S[k] ||= []; // added after the first version
-  if (S.settings.rev !== 2) { // once: setup, sweeping and mopping are everyday jobs, and the first day moved up by one
-    S.settings.rev = 2; if (S.settings.start === '2027-01-01') S.settings.start = '2026-12-31';
-    for (const j of S.jobs) if (['sun', 'brush', 'droplets'].includes(j.icon) && j.alt) { j.alt = 0; j.days = [0, 1, 2, 3, 4, 5, 6]; delete j.carry; delete j.wait; }
+  if (S.settings.rev !== 3) { // once: setup is an everyday job, sweeping and mopping are Tuesday, Thursday and Saturday, and the first day moved up by one
+    S.settings.rev = 3; if (S.settings.start === '2027-01-01') S.settings.start = '2026-12-31';
+    for (const j of S.jobs) { const d = { sun: [0, 1, 2, 3, 4, 5, 6], brush: [2, 4, 6], droplets: [2, 4, 6] }[j.icon]; if (d) { j.alt = 0; j.days = d; delete j.carry; delete j.wait; } }
+    for (const m of S.members) if (m.admin && !m.can) m.can = S.jobs.filter(j => !j.gone && j.icon !== 'shower-head').map(j => j.id); // the admin does not do the main bathroom
   }
   S.shop = S.shop.filter(x => x.date >= addDays(today, -1)); S.meals = S.meals.filter(x => x.id >= addDays(today, -1)); runBills(S, today, now);
   for (const w of S.swaps) if (w.st === 'open' && [w.mine, w.theirs].some(id => S.tasks.find(t => t.id === id)?.st !== 'todo')) w.st = 'expired';
