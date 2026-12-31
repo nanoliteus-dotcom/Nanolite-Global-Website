@@ -41,13 +41,16 @@ const JOBS = [
 ];
 const RULES = ['Wash your dishes after eating', 'Clean up after yourself', 'Clear shared areas before you sleep', 'Shoes on the rack or in the cabinet', 'Coats on the hanger, not on chairs', 'Put things back in their place', 'After bedtime, your mess is yours'];
 
+// Morning setup and sweeping every other day instead of daily.
+const easier = jobs => { for (const j of jobs) if (['sun', 'brush'].includes(j.icon) && j.days.length === 7) { j.days = []; j.alt = 2; } };
 // Who lives there is passed in, never written in this file. seed: { name, start: 'YYYY-MM-DD', people: [{ name, room, admin, rent, light, noOut, noBuy, can: [job icons] }] }
 function newState(seed) {
   const jobs = JOBS.map(([name, detail, icon, days, from, to, m, on, more], i) => ({ ...more, id: 'j' + (i + 1), name, detail, icon, days: Array.isArray(days) ? days : [], monthly: +days > 0 ? days : 0, alt: days === 'alt' ? 1 : days === 'alt2' ? 2 : 0, from, to, mins: m, on }));
   if (seed.deep) for (const j of jobs) if (j.monthly) { j.start = seed.deep; if (!j.twice) for (let d = seed.start || seed.deep; d < seed.deep; d = addDays(d, 1)) if (runsOn({ ...j, start: null }, d)) j.once = addDays(seed.deep, 3); }
+  if (seed.easy) easier(jobs);
   return {
     v: 7,
-    settings: { name: seed.name, address: '', tz: 'America/New_York', fine: 2000, messTo: 'reporter', bedtime: '23:00', outDays: [6], ...(seed.start ? { start: seed.start } : {}) },
+    settings: { name: seed.name, address: '', tz: 'America/New_York', fine: 2000, messTo: 'reporter', bedtime: '23:00', outDays: [6], rev: 1, ...(seed.start ? { start: seed.start } : {}) },
     members: seed.people.map((p, i) => ({ id: 'm' + (i + 1), name: p.name, room: p.room, admin: !!p.admin, color: i, free: null, away: p.away ? { until: p.away } : null, ready: false, rent: p.rent || 0, ...(p.light ? { light: true } : {}), ...(p.noOut ? { noOut: true } : {}), ...(p.noBuy ? { noBuy: true } : {}), ...(p.can ? { can: jobs.filter(j => p.can.includes(j.icon)).map(j => j.id) } : {}) })),
     jobs, tasks: [], handoffs: [], fines: [], messes: [], chances: [], rents: [], rentPays: [], outings: [], fund: [], exps: [], pays: [],
   };
@@ -168,7 +171,7 @@ const daily = j => !j.alt && !j.monthly && j.days.length === 7;
 function fill(S, date, now, rnd) {
   if (S.settings.start && date < S.settings.start) return; // the first day jobs are given out
   const tz = S.settings.tz, tomorrow = date > dateOf(now, tz);
-  const todo = S.jobs.filter(j => j.on && !j.gone && (runsOn(j, date) || j.carry) && !S.tasks.some(t => t.jobId === j.id && (t.date === date || t.orig === date))
+  const todo = S.jobs.filter(j => j.on && !j.gone && (runsOn(j, date) || j.carry) && !j.skip?.includes(date) && !S.tasks.some(t => t.jobId === j.id && (t.date === date || t.orig === date))
     && at(date, mins(j.to), tz) - now >= Math.max(60, j.mins) * MIN);
   const fresh = !S.tasks.some(t => t.date === date);
   // Turns left in a week once everyday jobs are covered. Other jobs only use those, so cooking and dishes never go short.
@@ -238,6 +241,10 @@ function runBills(S, today, now) {
 function tick(S, now, rnd = Math.random) {
   const tz = S.settings.tz, today = dateOf(now, tz);
   for (const k of ['bills', 'swaps', 'shop', 'meals']) S[k] ||= []; // added after the first version
+  if (!S.settings.rev) { // once: morning setup and sweeping go to every other day, and the first day moves up by one
+    S.settings.rev = 1; if (S.settings.start === '2027-01-01') S.settings.start = '2026-12-31';
+    easier(S.jobs);
+  }
   S.shop = S.shop.filter(x => x.date >= addDays(today, -1)); S.meals = S.meals.filter(x => x.id >= addDays(today, -1)); runBills(S, today, now);
   for (const w of S.swaps) if (w.st === 'open' && [w.mine, w.theirs].some(id => S.tasks.find(t => t.id === id)?.st !== 'todo')) w.st = 'expired';
   S.swaps = S.swaps.filter(w => w.at > now - 60 * DAY);
@@ -421,7 +428,7 @@ const ACTIONS = {
   cancelHandoff(S, me, a) { const h = openHandoff(S, a.id); need(h.from === me.id, 'Not your request'); h.st = 'no'; },
   answer(S, me, a) { const h = openHandoff(S, a.id); need(h.to === me.id, 'Not your request'); if (a.yes) { h.accepted = true; settleHandoff(S, h); } else h.st = 'no'; },
   approve(S, me, a) { admin(me); const h = openHandoff(S, a.id); if (a.yes) { h.approved = true; settleHandoff(S, h); } else h.st = 'no'; },
-  waive(S, me, a) { admin(me); const f = find(S.fines, a.id); need(f.st === 'on', 'Already waived'); f.st = 'waived'; },
+  waive(S, me, a, now) { admin(me); const f = find(S.fines, a.id); need(f.st === 'on', 'Already waived'); f.st = 'waived'; f.forgiven = now; for (const c of S.chances) if (c.st === 'open' && S.tasks.find(t => t.id === c.taskId)?.fineId === f.id) { c.st = 'expired'; c.end = now; } },
   expense(S, me, a, now) {
     const desc = text(a.desc, 60, 'Add a description'); need(isCents(a.cents), 'Enter an amount'); person(S, a.paidBy, true);
     const today = dateOf(now, S.settings.tz), day = a.date || today; need(DATE.test(day) && day <= today && day > addDays(today, -366), 'Pick a date that is not in the future');
@@ -526,6 +533,17 @@ const ACTIONS = {
   delJob(S, me, a, now) { admin(me); const j = find(S.jobs, a.id); j.on = false; j.gone = true; redo(S, j, now); },
   shuffle(S, me, a, now) { admin(me); const d = addDays(dateOf(now, S.settings.tz), 1); S.tasks = S.tasks.filter(t => t.date !== d || t.pay || t.moved || t.set); },
   // The admin hands out a day by hand: any open job to anyone who is around, as many as needed.
+  // By hand, today or tomorrow: put a job on a day, or take it off that day.
+  addTask(S, me, a, now) {
+    admin(me); const j = find(S.jobs, a.job), to = person(S, a.to), tz = S.settings.tz, today = dateOf(now, tz); need(!j.gone && [today, addDays(today, 1)].includes(a.date), 'Pick today or tomorrow'); need(!S.tasks.some(t => t.jobId === j.id && t.date === a.date), 'This job is already on that day'); need(!isAway(to, a.date), `${to.name} is away`);
+    let due = at(a.date, mins(j.to), tz); if (due < now + HOUR) due = at(a.date, 1439, tz); need(due > now, 'It is too late for today');
+    if (j.skip) j.skip = j.skip.filter(d => d !== a.date); delete j.carry; delete j.wait; const start = at(a.date, mins(j.from), tz);
+    const t = { id: uid(), date: a.date, jobId: j.id, name: j.name, detail: j.detail, icon: j.icon, mins: j.mins, monthly: j.monthly || 0, who: null, start, due, st: 'todo' }; S.tasks.push(t); give(S, t, to.id); t.set = true;
+  },
+  dropTask(S, me, a, now) {
+    admin(me); const t = find(S.tasks, a.id), j = find(S.jobs, t.jobId), today = dateOf(now, S.settings.tz); need(t.st === 'todo' && now < t.due, 'This job is already closed'); need(!t.pay && !t.chance, 'This one was already promised to someone');
+    j.skip = [...(j.skip || []).filter(d => d >= today), t.date]; delete j.carry; delete j.wait; S.tasks = S.tasks.filter(x => x !== t); const L = jobsOn(S, t.who, t.date); if (L.length === 1) delete L[0].double;
+  },
   assign(S, me, a, now) {
     admin(me); const t = find(S.tasks, a.id), to = person(S, a.to); need(t.st === 'todo' && now < t.due, 'This job is already closed'); need(!isAway(to, t.date), `${to.name} is away`); give(S, t, to.id); t.set = true;
   },
@@ -636,6 +654,7 @@ function notices(S, id, now) {
     if (!m.light || c.by === id) c.yes.forEach((y, i) => { const last = c.st === 'yes' && i === c.yes.length - 1; if (y !== id && c.when?.[y] && !(last && c.by === id)) add(c.id + 'v' + y, c.when[y], last ? `${name(c.by)} got another chance` : `${name(y)} said yes`, last ? `${name(y)} gave the last yes, for ${low}` : `Another chance for ${c.by === id ? 'you' : name(c.by)}: ${i + 1} of ${Math.max(i + 1, yesNeed(S, c, now))} yeses`, 'today', t.icon); });
     if (c.by === id && c.st === 'yes') add(c.id + 'y', c.end, 'You got another chance', `Do ${low} by tomorrow at 11:59 PM. No fine.`, 'today', t.icon); if (c.by === id && c.st === 'no') add(c.id + 'n', c.end, 'Another chance was declined', `For ${low}`, 'today', t.icon); }
   if (m.admin) { for (const t of S.tasks) if (t.dispute) add(t.id + 'j', t.dispute.at, `Was ${t.name.toLowerCase()} done?`, `${name(t.dispute.by)} reported ${name(t.who)}`, 'today', t.icon); for (const x of S.messes) if (x.st === 'open') add(x.id, x.at, 'Mess reported', `${name(x.by)} says ${name(x.who)}: ${x.note}`, 'house', 'spill'); for (const x of S.fund) if (x.wait) add(x.id, x.at, `${name(x.who)} added ${usd(x.cents)} to the fund`, 'Confirm when you get it', 'money', 'pay'); }
+  for (const f of S.fines) if (f.forgiven && f.who === id && !person(S, id).admin) add(f.id + 'w', f.forgiven, 'Your fine was waived', `${usd(f.cents)} for ${f.name.toLowerCase()}`, 'money', f.icon);
   for (const f of S.fines) if (f.st === 'on') { if (f.who === id) add(f.id, f.at, `You were fined ${usd(f.cents)}`, f.rent ? 'Rent was not paid by the 10th' : f.cook ? `${name(f.cook)} cooked instead` : f.auto ? 'Dinner was not cooked' : f.name, 'money', f.icon); else if (f.rent && f.shares?.[id]) add(f.id, f.at, `Late rent: ${name(f.who)}`, `Fined ${usd(f.cents)}, owed to you`, 'money', 'rent'); }
   for (const e of S.exps) if (!e.del && e.by !== id && e.split[id] && e.paidBy !== id) add(e.id, e.made || e.at, `${name(e.paidBy)} added ${e.desc.toLowerCase()}`, `Your share is ${usd(e.split[id])}`, 'money', 'money');
   // Changes go only to the people in that expense, and a payment only ever concerns the two people in it.
