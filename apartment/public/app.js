@@ -31,7 +31,7 @@ const JOBS = [
   ['Morning dishes', 'Sink and drying rack empty for the day', 'utensils', 'alt2', '00:00', '12:00', 20, true, { maybe: true }],
   ['Morning setup', 'Living room and kitchen in order, nothing lying around', 'sun', [0,1,2,3,4,5,6], '00:00', '12:00', 30, true],
   ['Sweeping', 'Living room, kitchen and hallway floors', 'brush', [0,1,2,3,4,5,6], '00:00', '23:59', 30, true],
-  ['Mopping', 'Living room, kitchen and hallway floors', 'droplets', 'alt', '00:00', '23:59', 30, true],
+  ['Mopping', 'Living room, kitchen and hallway floors', 'droplets', [0,1,2,3,4,5,6], '00:00', '23:59', 30, true],
   ['Main bathroom', 'Toilet, sink, shower, mirror and floor', 'shower-head', 1, '00:00', '23:59', 45, true, { twice: true }],
   ['Groceries', 'Buy what is low before cooking. Already stocked? Photo that.', 'shopping-cart', [0,1,2,3,4,5,6], '00:00', '23:59', 45, true, { near: '12:00' }],
   ['Cooking', 'Cook dinner for the apartment', 'cooking-pot', [0,1,2,3,4,5,6], '00:00', '23:59', 60, true, { near: '15:00', cook: true }],
@@ -43,16 +43,13 @@ const JOBS = [
 ];
 const RULES = ['Wash your dishes after eating', 'Clean up after yourself', 'Clear shared areas before you sleep', 'Shoes on the rack or in the cabinet', 'Coats on the hanger, not on chairs', 'Put things back in their place', 'After bedtime, your mess is yours'];
 
-// Morning setup and sweeping every other day instead of daily.
-const easier = jobs => { for (const j of jobs) if (['sun', 'brush'].includes(j.icon) && j.days.length === 7) { j.days = []; j.alt = 2; } };
 // Who lives there is passed in, never written in this file. seed: { name, start: 'YYYY-MM-DD', people: [{ name, room, admin, rent, light, noOut, noBuy, can: [job icons] }] }
 function newState(seed) {
   const jobs = JOBS.map(([name, detail, icon, days, from, to, m, on, more], i) => ({ ...more, id: 'j' + (i + 1), name, detail, icon, days: Array.isArray(days) ? days : [], monthly: +days > 0 ? days : 0, alt: days === 'alt' ? 1 : days === 'alt2' ? 2 : 0, from, to, mins: m, on }));
   if (seed.deep) for (const j of jobs) if (j.monthly) { j.start = seed.deep; if (!j.twice) for (let d = seed.start || seed.deep; d < seed.deep; d = addDays(d, 1)) if (runsOn({ ...j, start: null }, d)) j.once = addDays(seed.deep, 3); }
-  if (seed.easy) easier(jobs);
   return {
     v: 7,
-    settings: { name: seed.name, address: '', tz: 'America/New_York', fine: 2000, messTo: 'reporter', bedtime: '23:00', outDays: [6], rev: 1, ...(seed.start ? { start: seed.start } : {}) },
+    settings: { name: seed.name, address: '', tz: 'America/New_York', fine: 2000, messTo: 'reporter', bedtime: '23:00', outDays: [6], rev: 2, ...(seed.start ? { start: seed.start } : {}) },
     members: seed.people.map((p, i) => ({ id: 'm' + (i + 1), name: p.name, room: p.room, admin: !!p.admin, color: i, free: null, away: p.away ? { until: p.away } : null, ready: false, rent: p.rent || 0, ...(p.light ? { light: true } : {}), ...(p.noOut ? { noOut: true } : {}), ...(p.noBuy ? { noBuy: true } : {}), ...(p.can ? { can: jobs.filter(j => p.can.includes(j.icon)).map(j => j.id) } : {}) })),
     jobs, tasks: [], handoffs: [], fines: [], messes: [], chances: [], rents: [], rentPays: [], outings: [], fund: [], exps: [], pays: [],
   };
@@ -243,9 +240,9 @@ function runBills(S, today, now) {
 function tick(S, now, rnd = Math.random) {
   const tz = S.settings.tz, today = dateOf(now, tz);
   for (const k of ['bills', 'swaps', 'shop', 'meals']) S[k] ||= []; // added after the first version
-  if (!S.settings.rev) { // once: morning setup and sweeping go to every other day, and the first day moves up by one
-    S.settings.rev = 1; if (S.settings.start === '2027-01-01') S.settings.start = '2026-12-31';
-    easier(S.jobs);
+  if (S.settings.rev !== 2) { // once: setup, sweeping and mopping are everyday jobs, and the first day moved up by one
+    S.settings.rev = 2; if (S.settings.start === '2027-01-01') S.settings.start = '2026-12-31';
+    for (const j of S.jobs) if (['sun', 'brush', 'droplets'].includes(j.icon) && j.alt) { j.alt = 0; j.days = [0, 1, 2, 3, 4, 5, 6]; delete j.carry; delete j.wait; }
   }
   S.shop = S.shop.filter(x => x.date >= addDays(today, -1)); S.meals = S.meals.filter(x => x.id >= addDays(today, -1)); runBills(S, today, now);
   for (const w of S.swaps) if (w.st === 'open' && [w.mine, w.theirs].some(id => S.tasks.find(t => t.id === id)?.st !== 'todo')) w.st = 'expired';
