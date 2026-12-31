@@ -627,18 +627,30 @@ function monthOf(S, id, month) {
 /* ---------- notifications ---------- */
 // Everything a person should be told, worked out from the data. The phone alerts will send exactly these.
 function notices(S, id, now) {
-  const m = person(S, id, true), tz = S.settings.tz, out = [], today = dateOf(now, tz), name = x => x === id ? 'You' : S.members.find(y => y.id === x)?.name || 'Someone';
+  const m = person(S, id, true), tz = S.settings.tz, out = [], today = dateOf(now, tz), days = {}, name = x => x === id ? 'You' : S.members.find(y => y.id === x)?.name || 'Someone';
   const clock = ms => { const p = parts(ms, tz); return `${p.hour % 12 || 12}${p.minute ? ':' + pad(p.minute) : ''} ${p.hour < 12 ? 'AM' : 'PM'}`; }, usd = c => '$' + (c / 100).toFixed(c % 100 ? 2 : 0);
-  const add = (k, t, title, body, go, icon) => { if (t <= now && t > now - 3 * DAY) out.push({ id: k, at: t, title, body, go, icon }); };
+  const add = (k, t, title, body, go, icon, nag) => { if (t <= now && t > now - 3 * DAY) out.push({ id: k, at: t, title, body, go, icon, ...(nag && { nag }) }); };
   for (const t of S.tasks) {
     if (t.who !== id || t.due < now - 3 * DAY) continue; const open = x => !(t.doneAt <= x), by = clock(t.due), low = t.name.toLowerCase();
     const eve = at(addDays(t.date, -1), 1200, tz); if (open(eve)) add(t.id + 'e', eve, `Tomorrow: ${low}`, `Your job, by ${by}`, 'today', t.icon);
     // The nudge comes when the job opens and the person is home, never before 7 AM.
     const from = nudgeAt(S.jobs.find(j => j.id === t.jobId) || { from: '09:00', to: '20:00', mins: 30 }), span = homeSpans(m, t.date).find(([a, b]) => b > from && at(t.date, Math.max(a, from), tz) < t.due), go = at(t.date, Math.max(span ? span[0] : 0, from), tz);
     if (go < t.due && open(go)) add(t.id + 's', go, `${t.name} today by ${by}`, t.detail || 'Finish it with a photo', 'today', t.icon);
-    const hour = t.due - HOUR; if (hour > go + 30 * MIN && open(hour)) add(t.id + 'h', hour, `1 hour left: ${low}`, `Finish it with a photo by ${by}`, 'today', t.icon);
+{ // the rest of the day's reminders are gathered per day, below
+      const D = dateOf(t.due, tz), late = D !== t.date, first = late ? at(D, Math.max(from, 540), tz) : go, early = at(D, Math.max(from, 540), tz); (days[D] ||= []).push({ t, first, from: first - early >= 2 * HOUR ? early : first, own: !late });
+    }
     if (open(t.due) && !isCook(S, t)) add(t.id + 'd', t.due, `You missed ${low}`, `Do it now, or a roommate can report it for ${usd(S.settings.fine)}`, 'today', t.icon);
     if (t.dispute) add(t.id + 'q', t.dispute.at, `${t.name} was reported`, `${name(t.dispute.by)} says it is not done. The admin will decide.`, 'today', t.icon);
+  }
+  // Three or four reminders on the day a job is due, until it is done. Two jobs share them, so nobody gets everything twice.
+  for (const [D, L] of Object.entries(days)) {
+    const X = new Set(); for (const o of L) { X.add(o.from); X.add(o.first); if (o.t.due - HOUR > o.first + 30 * MIN) X.add(o.t.due - HOUR); } let A = [...X].sort((a, b) => a - b);
+const max = L.length > 1 ? 5 : 4;
+    for (;;) { let k = -1, gap = 0; for (let i = 1; i < A.length; i++) if (A[i] - A[i - 1] > gap) { gap = A[i] - A[i - 1]; k = i; } if (k < 0 || !(A.length < 4 ? gap >= 2.5 * HOUR : A.length < max && gap > 6 * HOUR)) break; const n = A.length === 2 && gap >= 5 * HOUR ? 3 : 2; A.splice(k, 0, ...Array.from({ length: n - 1 }, (_, i) => A[k - 1] + Math.round(gap * (i + 1) / n / (15 * MIN)) * 15 * MIN)); }
+    for (const x of A) {
+      if (x < now - DAY) continue; const open = L.filter(o => o.from <= x && x < o.t.due && !(o.own && o.first === x) && !(o.t.doneAt <= x)).map(o => o.t).sort((a, b) => a.due - b.due), soon = open.filter(t => t.due - x <= HOUR), Q = soon.length ? soon : open; if (!Q.length) continue;
+      add('n' + D + '-' + x / MIN, x, `${soon.length ? '1 hour left' : 'Still to do'}: ${Q.map(t => t.name.toLowerCase()).join(' and ')}`, `Finish ${Q.length > 1 ? 'them' : 'it'} with a photo by ${clock(Q[0].due)}`, 'today', Q[0].icon, true);
+    }
   }
   for (const h of S.handoffs) { const t = S.tasks.find(x => x.id === h.taskId); if (h.st !== 'open' || !t) continue; if (h.to === id && !h.accepted) add(h.id, h.at, `${name(h.from)} will pay you ${usd(h.cents)}`, `To do ${t.name.toLowerCase()} by ${clock(t.due)}`, 'today', t.icon); else if (m.admin && !h.approved) add(h.id + 'a', h.at, 'Approve a handoff', `${t.name}: ${name(h.from)} to ${name(h.to)}`, 'today', t.icon); }
   for (const w of S.swaps || []) { const x = S.tasks.find(t => t.id === w.mine), y = S.tasks.find(t => t.id === w.theirs); if (!x || !y) continue;

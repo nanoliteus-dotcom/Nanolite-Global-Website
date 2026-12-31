@@ -103,6 +103,10 @@ export class Apartment extends DurableObject {
         if (a.yes) { if (a.member !== g.member) throw new Stop(400, 'They picked a different name since. Check again.'); await this.moveIn(g, g.member, JSON.parse(g.free)); }
         else { this.db.exec('UPDATE guests SET member = NULL, noes = noes + 1 WHERE sub = ?', g.sub); this.bump(); } return out(this.payload(me));
       }
+      if (path === 'phones') { // the admin sees whose alerts are on, and can send everyone a test
+        if (a.test) await Promise.all(this.S.members.filter(m => !m.gone).map(m => this.push(m.id, { title: 'Test from Dera', body: 'Alerts work on this phone', go: 'today', tag: 'test' })));
+        return out({ phones: this.S.members.filter(m => !m.gone).map(m => ({ id: m.id, joined: !!this.one('SELECT 1 FROM accounts WHERE member = ?', m.id), n: this.one('SELECT count(*) n FROM subs WHERE member = ?', m.id).n, ok: +this.kv('ok:' + m.id) || 0, bad: +this.kv('bad:' + m.id) || 0 })) });
+      }
       if (path === 'unlink') { // frees a person so the right Google account can pick them
         const m = this.S.members.find(m => m.id === a.member); if (!m || m.id === me.member) throw new Stop(400, 'You cannot do that');
         const S = structuredClone(this.S); Object.assign(S.members.find(x => x.id === m.id), { ready: false, joined: true }); this.drop(m.id); this.db.exec('DELETE FROM past WHERE member = ?', m.id); this.store(S); this.bump(); return out(this.payload(me));
@@ -203,7 +207,7 @@ export class Apartment extends DurableObject {
     try { this.tick(); await this.alerts(); this.tidy(); } catch (e) { console.error(e); }
     await this.ctx.storage.setAlarm((Math.floor(Date.now() / 300000) + 1) * 300000 + 500);
   }
-  due(id, now) { return notices(this.S, id, now).filter(x => x.at > now - (x.title.startsWith('Tomorrow') ? 4 : 12) * 3600000); }
+  due(id, now) { return notices(this.S, id, now).filter(x => x.at > now - (x.nag ? 1 : x.title.startsWith('Tomorrow') ? 4 : 12) * 3600000); }
   mark(id) { const now = Date.now(); for (const x of this.due(id, now)) this.db.exec('INSERT OR IGNORE INTO sent VALUES (?, ?, ?)', id, x.id, now); }
   async alerts() {
     if (!this.kv('open')) return; const now = Date.now(), jobs = [];
@@ -216,7 +220,7 @@ export class Apartment extends DurableObject {
   }
   async push(member, msg) {
     let keys = this.kv('vapid'); if (!keys) return; keys = JSON.parse(keys);
-    await Promise.all(this.db.exec('SELECT endpoint, sub FROM subs WHERE member = ?', member).toArray().map(async r => { try { const s = await send(keys, JSON.parse(r.sub), msg, this.env.CONTACT || 'https://www.nanoliteglobal.com/apartment11061/'); if (s === 404 || s === 410) this.db.exec('DELETE FROM subs WHERE endpoint = ?', r.endpoint); else if (s >= 400) console.warn('push', new URL(r.endpoint).host, s); } catch (e) { console.warn('push', e.message); } }));
+    await Promise.all(this.db.exec('SELECT endpoint, sub FROM subs WHERE member = ?', member).toArray().map(async r => { try { const s = await send(keys, JSON.parse(r.sub), msg, this.env.CONTACT || 'https://www.nanoliteglobal.com/apartment11061/'); if (s < 300) this.kv('ok:' + member, Date.now()); else this.kv('bad:' + member, Date.now()); if (s === 404 || s === 410) this.db.exec('DELETE FROM subs WHERE endpoint = ?', r.endpoint); else if (s >= 400) console.warn('push', new URL(r.endpoint).host, s); } catch (e) { console.warn('push', e.message); } }));
   }
   tidy() { // once a day: old alerts, dead logins, and photos nothing points to any more
     const now = Date.now(); if (now - (this.kv('tidy') || 0) < DAY) return; this.kv('tidy', now);
