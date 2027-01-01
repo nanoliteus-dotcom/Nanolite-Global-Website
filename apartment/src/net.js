@@ -10,5 +10,6 @@ const Store = { S: null, me: null, st: 'load', skew: 0, v: -1, mine: {}, accts: 
   async do(type, a) { Store.take(type === 'welcome' ? await call('claim', { id: Store.me || hi?.id, free: a.free }) : await call('act', { type, a })); },
   async addPhoto(url) { const b = await (await fetch(url)).blob(), { id } = await call('photo', b, true); Store.mine[id] = url; return id; },
   photo: id => id ? Store.mine[id] || API + 'photo/' + id : '',
+  log: async () => (await call('log', {})).log,
   tick() {}, save() {},
 };

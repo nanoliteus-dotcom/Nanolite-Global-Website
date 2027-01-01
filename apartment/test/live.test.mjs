@@ -60,6 +60,7 @@ test('the whole apartment, end to end', async () => {
   await ana.act('away', { member: 'm4', on: true, until: null }); assert.ok(ana.d.S.tasks.every(t => t.who !== 'm4' || t.st !== 'todo'));
   await ana.go('unlink', { member: 'm3' }); assert.equal((await cy.go('state')).st, 'out'); assert.equal((await cy.login('cy')).st, 'pick'); await ana.act('removeMember', { id: 'm4' }); assert.equal((await dev.go('state')).st, 'gone'); await dev.act('seen'); assert.equal(dev.status, 401);
   { const L = (await ana.go('phones', { test: true })).phones; assert.ok(L.length > 1 && L.every(p => p.id && p.n === 0)); assert.ok(L.some(p => p.joined)); await ben.go('phones', {}); assert.equal(ben.status, 403); }
+  assert.deepEqual((await ben.go('log', {})).log, []); assert.equal(ben.status, 200); assert.equal((await ben.go('state')).S.log, undefined);
   await ben.go('push', { sub: { endpoint: 'http://169.254.169.254/x', keys: {} } }); assert.equal(ben.status, 400); await ben.go('logout', {}); assert.equal((await ben.go('state')).st, 'out');
   assert.equal((await fetch(O + '/')).status, 200); assert.equal((await fetch(O + '/nothing-here')).status, 404); assert.match(await (await fetch(O + '/apartment11061/')).text(), /<title>Dera/);
   } finally { g.close(); }

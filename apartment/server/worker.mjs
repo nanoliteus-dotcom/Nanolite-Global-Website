@@ -97,6 +97,7 @@ export class Apartment extends DurableObject {
         if (had?.member !== me.member) { this.mark(me.member); this.ctx.waitUntil(this.push(me.member, { title: 'Alerts are on', body: 'Your jobs, rent and money will show up here', go: 'today', tag: 'hello' })); }
         return out({ ok: true });
       }
+      if (path === 'log') return out({ log: this.S.log || [] }); // jobs older than 60 days
       const boss = this.S.members.find(m => m.id === me.member)?.admin; if (!boss) throw new Stop(403, 'Only the admin can do that');
       if (path === 'guest') { // the admin lets someone in, or not
         const g = this.one('SELECT * FROM guests WHERE sub = ? AND member IS NOT NULL', String(a.id)); if (!g) throw new Stop(400, 'They changed their mind, or it is already decided');
@@ -189,7 +190,7 @@ export class Apartment extends DurableObject {
   }
 
   /* ---------- photos ---------- */
-  sees(me, id) { return JSON.stringify(viewOf(this.S, me.member)).includes(`"${id}"`); }
+  sees(me, id) { return (this.S.log || []).some(x => x.photo === id) || JSON.stringify(viewOf(this.S, me.member)).includes(`"${id}"`); }
   kind(b) { const x = new Uint8Array(b); return x[0] === 0xff && x[1] === 0xd8 ? 'image/jpeg' : x[0] === 0x89 && x[1] === 0x50 ? 'image/png' : x[0] === 0x52 && x[8] === 0x57 && x[9] === 0x45 ? 'image/webp' : null; }
   keep(b, by) { const id = 'p' + [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join(''); this.db.exec('INSERT INTO photos VALUES (?, ?, ?, ?)', id, by, Date.now(), b); return id; }
   async addPhoto(me, req) {
