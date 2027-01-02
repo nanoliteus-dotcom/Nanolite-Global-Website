@@ -104,7 +104,7 @@ const judgeCard = t => `<div class="ask"><b>Did ${esc(who(t.who).name)} do ${esc
 // Late is the same day, not done is after it.
 const stWord = t => t.st === 'done' ? (t.late ? 'done late' : 'done') : t.st === 'off' ? 'waived' : t.st === 'away' ? 'away' : t.st === 'missed' && t.date === today() && !t.closed ? 'late' : 'not done';
 function row(t) {
-  const can = canReport(t, Store.me, now()), x = t.fineId && st().fines.find(x => x.id === t.fineId);
+  const can = t.st === 'missed' && canReport(t, Store.me, now()), x = t.fineId && st().fines.find(x => x.id === t.fineId);
   const sub = !t.who ? 'Everyone is away' : `${esc(nm(t.who))}${t.dispute ? ', being checked' : t.st === 'done' ? `, ${t.late ? 'late' : 'done'} ${clock(t.doneAt)}` : t.st === 'missed' ? (x?.st === 'waived' ? ', fine waived' : x ? '' : ', ' + stWord(t)) : t.st === 'todo' ? `, by ${dueTx(t)}` : ', ' + stWord(t)}`;
   return `<div class="row"><button data-do="task" data-id="${t.id}" aria-label="${esc(t.name)}">${t.st === 'done' ? `<img class="th" style="width:52px;height:52px" loading="lazy" src="${esc(Store.photo(t.photo))}" alt="Photo of finished job">` : `<span class="ic big">${art(t.icon, 'still')}</span>`}</button><button class="g" data-do="task" data-id="${t.id}"><b class="cut">${esc(t.name)}</b><span class="dim sm cut">${sub}</span></button>${x?.st === 'on' ? `<b class="sm bad">${usd(x.cents)} fine</b>` : t.st === 'open' ? '<span class="sm dim">Not done</span>' : ''}${canCook(st(), t, Store.me, now()) ? `<button class="btn soft mini" data-do="cooked" data-id="${t.id}">I cooked</button>` : ''}${can ? `<button class="flag" data-do="report" data-id="${t.id}" aria-label="Report ${esc(t.name)} as not done">${ico('flag')}</button>` : ''}${t.who ? av(who(t.who)) : ''}</div>`;
 }
@@ -325,7 +325,7 @@ function welcome() {
 const dlg = $('#sheet');
 function sheet(title, body, wire, extra = '') {
   $('div', dlg).innerHTML = `<div class="sh"><span class="cut" style="flex:1">${title}</span>${extra}<button data-do="close" aria-label="Close">${ico('x')}</button></div>${body}`;
-  dlg.classList.remove('tall'); dlg.onsubmit = null; if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; wire?.($('div', dlg));
+  dlg.classList.remove('tall'); dlg.onsubmit = null; if (!dlg.open) { dlg.showModal(); document.activeElement?.blur(); } dlg.scrollTop = 0; wire?.($('div', dlg));
 }
 const close = () => dlg.open && dlg.close();
 dlg.addEventListener('click', e => { if (e.target === dlg) close(); });
@@ -385,21 +385,23 @@ function ledger(id) {
 }
 
 function taskSheet(t, back) {
-  const x = st().fines.find(x => x.id === t.fineId), n = now(), b = [], can = canReport(t, Store.me, n);
+  const x = st().fines.find(x => x.id === t.fineId), n = now(), b = [], m = [], can = canReport(t, Store.me, n);
   if (canFinish(t, Store.me, n)) b.push(`<button class="btn" data-do="finish" data-id="${t.id}">${ico('camera')}Photo and finish</button>`);
   if (canCook(st(), t, Store.me, n)) b.push(`<button class="btn" data-do="cooked" data-id="${t.id}">${ico('camera')}I cooked, get ${usd(st().settings.fine)}</button>`);
-  if (can) b.push(`<button class="btn red" data-do="report" data-id="${t.id}">${ico('flag')}Report not done</button>`);
+  if (can) b.push(`<button class="btn red" data-do="report" data-id="${t.id}">${ico('flag')}Report</button>`);
   if (t.st === 'todo' && t.who === Store.me && !t.pay && !st().handoffs.some(h => h.taskId === t.id && h.st === 'open')) b.push(`<button class="btn soft" data-do="handoff" data-id="${t.id}">Pass on</button>`);
   if (t.st === 'todo' && t.who === Store.me && t.monthly) b.push(`<button class="btn soft" data-do="move" data-id="${t.id}">Move day</button>`);
-  if (me().admin && t.st === 'todo' && n < t.due && [today(), addDays(today(), 1)].includes(t.date)) b.push(`<button class="btn soft" data-do="reassign" data-id="${t.id}">Change who does it</button>`);
-  if (me().admin && canExtend(t, n)) b.push(`<button class="btn soft" data-do="extend" data-id="${t.id}">${t.st === 'done' ? 'Count as on time' : 'Give more time'}</button>`);
-  if (me().admin && canMark(t, n)) b.push(`<button class="btn soft" data-do="mark" data-id="${t.id}" data-as="off">Waive job</button>`);
-  if (me().admin && ((t.st === 'missed' && !t.closed && !x) || (t.st === 'done' && !t.dispute))) b.push(`<button class="btn soft" data-do="mark" data-id="${t.id}" data-as="no">Mark not done</button>`);
-  if (me().admin && canMark(t, n) && t.st === 'missed') b.push(`<button class="btn soft" data-do="mark" data-id="${t.id}" data-as="away">Was away</button>`);
-  if (me().admin && ['off', 'away'].includes(t.st)) b.push(`<button class="btn soft" data-do="mark" data-id="${t.id}" data-as="back">Undo</button>`);
-  if (x?.st === 'on' && me().admin) b.push(`<button class="btn soft" data-do="forgive" data-id="${x.id}">Waive the ${usd(x.cents)} fine</button>`);
-  const pic = t.photo || x?.photo;
-  sheet(esc(t.name), `${pic ? `<img class="photo" src="${esc(Store.photo(pic))}" alt="${t.photo ? 'Finished job' : 'Proof it was not done'}">` : `<div style="width:150px;margin:0 auto">${art(t.icon)}</div>`}<div class="row">${t.who ? av(who(t.who)) : ''}<span class="g"><b>${t.who ? esc(nm(t.who)) : 'Everyone is away'}</b><span class="dim sm">${t.st === 'done' ? `Done ${clock(t.doneAt)}, due ${dueTx(t)}` : x ? x.st === 'waived' ? 'Fine waived' : `${usd(x.cents)} fine${x.by ? `, reported by ${esc(nm(x.by))}` : ''}` : t.st === 'todo' ? `${day(t.date)}, ${compact(t.start)} to ${dueTx(t)}` : `${stWord(t)[0].toUpperCase() + stWord(t).slice(1)}, was due ${short(t.due)}, ${compact(t.due)}`}</span></span></div><p class="dim" style="margin-top:6px">${esc(t.detail)}</p>${t.st === 'todo' && t.who && t.who !== Store.me ? `<p class="dim sm" style="margin-top:8px">You can report it after ${dueTx(t)}, or once it is marked done.</p>` : t.dispute ? '<p class="sm" style="margin-top:8px">Reported. Waiting for the admin.</p>' : ''}${b.length ? `<div class="btns two">${b.join('')}</div>` : ''}${back ? '<button class="btn mv2" data-do="hist">Back to history</button>' : ''}`);
+  if (me().admin && t.st === 'todo' && n < t.due && [today(), addDays(today(), 1)].includes(t.date)) m.push(`<button data-do="reassign" data-id="${t.id}">Change who does it</button>`);
+  if (me().admin && canExtend(t, n)) m.push(`<button data-do="extend" data-id="${t.id}">${t.st === 'done' ? 'Count as on time' : 'Give more time'}</button>`);
+  if (me().admin && canMark(t, n)) m.push(`<button data-do="mark" data-id="${t.id}" data-as="off">Waive job</button>`);
+  if (me().admin && ((t.st === 'missed' && !t.closed && !x) || (t.st === 'done' && !t.dispute))) m.push(`<button data-do="mark" data-id="${t.id}" data-as="no">Mark not done</button>`);
+  if (me().admin && canMark(t, n) && t.st === 'missed') m.push(`<button data-do="mark" data-id="${t.id}" data-as="away">Was away</button>`);
+  if (me().admin && ['off', 'away'].includes(t.st)) m.push(`<button data-do="mark" data-id="${t.id}" data-as="back">Undo</button>`);
+  if (x?.st === 'on' && me().admin) m.push(`<button data-do="forgive" data-id="${x.id}">Waive the ${usd(x.cents)} fine</button>`);
+  const pic = t.photo || x?.photo, soft = h => h.replace('<button ', '<button class="btn soft" ');
+  if (!b.length && m.length) b.push(soft(m.shift())); if (m.length === 1) b.push(soft(m.pop())); if (m.length) b.push('<button class="btn soft" id="mo" aria-expanded="false">More</button>');
+  const line = t.st === 'done' ? `Done ${clock(t.doneAt)}, due ${dueTx(t)}` : x ? x.st === 'waived' ? 'Fine waived' : `${usd(x.cents)} fine${x.by ? `, reported by ${esc(nm(x.by))}` : ''}` : t.st === 'todo' ? `${t.date === today() ? 'Today' : day(t.date)}, by ${dueTx(t)}` : `${stWord(t)[0].toUpperCase() + stWord(t).slice(1)}, was due ${t.date === today() ? '' : short(t.due) + ', '}${compact(t.due)}`;
+  sheet(esc(t.name), `${pic ? `<img class="photo" src="${esc(Store.photo(pic))}" alt="${t.photo ? 'Finished job' : 'Proof it was not done'}">` : ''}<div class="row tk">${pic ? '' : `<span class="ic big">${art(t.icon, 'still')}</span>`}<span class="g"><b>${t.who ? esc(nm(t.who)) : 'Everyone is away'}</b><span class="dim sm">${line}</span></span>${t.who ? av(who(t.who)) : ''}</div>${t.st === 'todo' ? `<p class="dim sm">${esc(t.detail)}</p>` : t.dispute ? '<p class="sm">Reported. Waiting for the admin.</p>' : ''}${b.length ? `<div class="btns">${b.join('')}</div>` : ''}<div class="ml" hidden>${m.join('')}</div>${back ? '<button class="btn mv2" data-do="hist">Back to history</button>' : ''}`, r => { const o = $('#mo', r); if (o) o.onclick = () => { const l = $('.ml', r); l.hidden = !l.hidden; o.setAttribute('aria-expanded', !l.hidden); }; });
 }
 function extendSheet(t) { // admin only: a new deadline
   if (t.st === 'done') return run('extend', { id: t.id }, 'Counted as on time');
